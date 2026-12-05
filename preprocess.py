@@ -141,7 +141,7 @@ def process_subject(job):
     name, subject, args, *extra = job
     offset, window_seconds = extra if extra else (0, WINDOW_SECONDS)
     warnings.filterwarnings("ignore")
-    out = {"name": name, "subject": subject, "windows": {}, "dropped": 0, "error": None}
+    out = {"name": name, "subject": subject, "windows": {}, "starts": {}, "dropped": 0, "error": None}
     try:
         ecg, ecg_fs, ppg, ppg_fs = LOADERS[name][1](*args)
         if np.nanmax(ecg) == np.nanmin(ecg) or np.nanmax(ppg) == np.nanmin(ppg):
@@ -155,7 +155,7 @@ def process_subject(job):
 
         for seconds in window_seconds:
             length = seconds * FS
-            rows = []
+            rows, starts = [], []
             for start in range(offset * FS, n - length + 1, length):
                 ecg_w, ppg_w = ecg[start:start + length], ppg[start:start + length]
                 # Flat windows have no min-max range and no R-peaks
@@ -164,10 +164,12 @@ def process_subject(job):
                     continue
                 try:
                     rows.append(process_window(ecg_w, ppg_w))
+                    starts.append(start)
                 except Exception:
                     out["dropped"] += 1
             if rows:
                 out["windows"][seconds] = np.asarray(rows, dtype="float32")
+                out["starts"][seconds] = starts  # first sample of every kept window
     except Exception as e:
         out["error"] = f"{type(e).__name__}: {e}"
     return out
