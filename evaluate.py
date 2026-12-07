@@ -116,6 +116,8 @@ def main():
     parser.add_argument("--gen-batch", type=int, default=512, help="lower it on CUDA out of memory")
     parser.add_argument("--part", default="test", help="train only to diagnose overfitting")
     parser.add_argument("--max-windows", type=int, default=None, help="use only for a quick test")
+    parser.add_argument("--spread", action="store_true",
+                        help="with --max-windows: evenly spaced windows over all subjects, not the first ones")
     parser.add_argument("--seed", type=int, default=31)
     args = parser.parse_args()
     warnings.filterwarnings("ignore")
@@ -134,7 +136,9 @@ def main():
         for seconds in [4, 8] if name in HR_DATASETS else [4]:
             dataset = load_split(args.data_root, args.part, [name], seconds)
             if args.max_windows:
-                dataset = torch.utils.data.Subset(dataset, range(min(args.max_windows, len(dataset))))
+                n = min(args.max_windows, len(dataset))
+                indices = np.linspace(0, len(dataset) - 1, n).astype(int).tolist() if args.spread else range(n)
+                dataset = torch.utils.data.Subset(dataset, indices)
             real, fake, ppg, fd = run(models, dataset, args.batch_size, args.gen_batch, device, args.seed)
             if seconds == 4:
                 # Table 1: RMSE and FD on 4 s windows
