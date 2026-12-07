@@ -22,6 +22,8 @@
 mkdir -p experiments/exp03_per_subject_exp02/logs
 sbatch experiments/exp03_per_subject_exp02/run.slurm           # все готовые из A B C
 sbatch experiments/exp03_per_subject_exp02/run.slurm --runs B C
+# только запуск A, в отдельный файл (иначе перезапишется per_subject.json с B и C):
+sbatch experiments/exp03_per_subject_exp02/run.slurm --runs A --out experiments/exp03_per_subject_exp02/results/per_subject_A.json
 ```
 
 Один GPU, до 6 часов. Результат: `experiments/exp03_per_subject_exp02/results/per_subject.json` (ключ `датасет/человек/роль/запуск`: `mae_hr`, `hr_corr`, `hr_real_mean`, `hr_fake_mean`, `frac_err_over_10`, `rmse`), в конце лога сводка по ролям.
