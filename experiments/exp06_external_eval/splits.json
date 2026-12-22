@@ -1,0 +1,152 @@
+{
+  "seed": 31,
+  "PTT-PPG": {
+    "test": [
+      "s4",
+      "s6",
+      "s9",
+      "s18",
+      "s19",
+      "s20",
+      "s22"
+    ],
+    "train": [
+      "s1",
+      "s2",
+      "s3",
+      "s5",
+      "s7",
+      "s8",
+      "s10",
+      "s11",
+      "s12",
+      "s13",
+      "s14",
+      "s15",
+      "s16",
+      "s17",
+      "s21"
+    ],
+    "test_per_sex": {
+      "female": 2,
+      "male": 5
+    },
+    "meta": {
+      "s10": {
+        "gender": "female",
+        "age": 25
+      },
+      "s11": {
+        "gender": "male",
+        "age": 30
+      },
+      "s12": {
+        "gender": "male",
+        "age": 25
+      },
+      "s13": {
+        "gender": "male",
+        "age": 25
+      },
+      "s14": {
+        "gender": "male",
+        "age": 55
+      },
+      "s15": {
+        "gender": "female",
+        "age": 20
+      },
+      "s16": {
+        "gender": "male",
+        "age": 30
+      },
+      "s17": {
+        "gender": "female",
+        "age": 20
+      },
+      "s18": {
+        "gender": "female",
+        "age": 35
+      },
+      "s19": {
+        "gender": "male",
+        "age": 25
+      },
+      "s1": {
+        "gender": "female",
+        "age": 25
+      },
+      "s20": {
+        "gender": "male",
+        "age": 35
+      },
+      "s21": {
+        "gender": "female",
+        "age": 25
+      },
+      "s22": {
+        "gender": "female",
+        "age": 20
+      },
+      "s2": {
+        "gender": "male",
+        "age": 20
+      },
+      "s3": {
+        "gender": "male",
+        "age": 25
+      },
+      "s4": {
+        "gender": "male",
+        "age": 25
+      },
+      "s5": {
+        "gender": "male",
+        "age": 25
+      },
+      "s6": {
+        "gender": "male",
+        "age": 35
+      },
+      "s7": {
+        "gender": "male",
+        "age": 30
+      },
+      "s8": {
+        "gender": "male",
+        "age": 50
+      },
+      "s9": {
+        "gender": "male",
+        "age": 20
+      }
+    }
+  },
+  "WildPPG": {
+    "test": [
+      "an0",
+      "kjd",
+      "l38",
+      "qm9",
+      "ssx"
+    ],
+    "train": [
+      "e61",
+      "fex",
+      "k2s",
+      "n31",
+      "ngh",
+      "p5d",
+      "p9p",
+      "trh",
+      "tz8",
+      "u7y",
+      "w4p"
+    ],
+    "noisy_ecg": [
+      "fex",
+      "kjd",
+      "p5d"
+    ]
+  }
+}

@@ -11,14 +11,14 @@ import numpy as np
 import torch
 from biosppy.signals import ecg as ecg_func
 from biosppy.signals import tools
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, TensorDataset
 
 from data import DATASETS, ROOT
 from train import ConditionNet, build_rddm, generate_ecg, load_rddm, load_split
 
 FS = 128
 CHUNK = 4 * FS  # the model always generates 4 s windows
-HR_DATASETS = ["WESAD", "DALIA"]  # Table 2 of the paper
+HR_DATASETS = ["WESAD", "DALIA", "WildPPG", "PTT-PPG"]  # Table 3 of the paper, plus the external test sets
 
 
 # Metrics are copied from the authors' metrics.py so the numbers are comparable
@@ -73,8 +73,8 @@ def run(models, dataset, batch_size, gen_batch, device, seed):
     # Same order as the authors: shuffled batches of 512, FD averaged over batches
     torch.manual_seed(seed)
     loader = DataLoader(dataset, batch_size=batch_size, shuffle=True)
-    reals, fakes, ppgs, fds = [], [], [], []
-    for y_ecg, x_ppg, _ in loader:
+    reals, fakes, ppgs, fds, order = [], [], [], [], []
+    for y_ecg, x_ppg, index in loader:
         parts = []
         for ppg in torch.split(x_ppg, gen_batch):
             # 8 s windows are generated as two 4 s halves, as in std_eval.py
@@ -86,7 +86,9 @@ def run(models, dataset, batch_size, gen_batch, device, seed):
         reals.append(real)
         ppgs.append(x_ppg.squeeze(1).numpy().astype(np.float32))
         fakes.append(fake)
-    return np.concatenate(reals), np.concatenate(fakes), np.concatenate(ppgs), float(np.mean(fds))
+        order.append(index.numpy())
+    return (np.concatenate(reals), np.concatenate(fakes), np.concatenate(ppgs), float(np.mean(fds)),
+            np.concatenate(order))
 
 
 def plot(real, fake, path, title):
@@ -119,10 +121,14 @@ def main():
     parser.add_argument("--spread", action="store_true",
                         help="with --max-windows: evenly spaced windows over all subjects, not the first ones")
     parser.add_argument("--seed", type=int, default=31)
+    parser.add_argument("--deterministic", action="store_true", help="deterministic cuDNN kernels (slower)")
     args = parser.parse_args()
     warnings.filterwarnings("ignore")
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
+    if args.deterministic:
+        torch.backends.cudnn.benchmark = False
+        torch.backends.cudnn.deterministic = True
     if args.authors:
         models = load_authors(args.authors, device)
     else:
@@ -135,11 +141,13 @@ def main():
         results[name] = {}
         for seconds in [4, 8] if name in HR_DATASETS else [4]:
             dataset = load_split(args.data_root, args.part, [name], seconds)
+            # The third tensor (ROI) is not used here: replace it by the window index, to know the order after shuffle
+            dataset = TensorDataset(dataset.tensors[0], dataset.tensors[1], torch.arange(len(dataset)))
             if args.max_windows:
                 n = min(args.max_windows, len(dataset))
                 indices = np.linspace(0, len(dataset) - 1, n).astype(int).tolist() if args.spread else range(n)
                 dataset = torch.utils.data.Subset(dataset, indices)
-            real, fake, ppg, fd = run(models, dataset, args.batch_size, args.gen_batch, device, args.seed)
+            real, fake, ppg, fd, index = run(models, dataset, args.batch_size, args.gen_batch, device, args.seed)
             if seconds == 4:
                 # Table 1: RMSE and FD on 4 s windows
                 results[name]["rmse"] = float(np.sqrt(np.mean((fake - real) ** 2)))
@@ -148,7 +156,8 @@ def main():
                 # Table 2: heart rate on 8 s windows
                 results[name]["mae_hr"], results[name]["hr_found"] = mae_hr(real, fake)
             results[name][f"windows_{seconds}s"] = len(real)
-            np.savez(out / f"{name}_{seconds}sec.npz", real=real.astype(np.float32), fake=fake.astype(np.float32), ppg=ppg)
+            np.savez(out / f"{name}_{seconds}sec.npz", real=real.astype(np.float32), fake=fake.astype(np.float32), ppg=ppg,
+                     index=index)  # row i of the arrays is window index[i] of the split
             plot(real, fake, out / f"{name}_{seconds}sec.png", f"{name}, {seconds} s")
             print(name, seconds, results[name], flush=True)
 
