@@ -60,6 +60,7 @@ def download_raw_dataset(name):
 if __name__ == "__main__":
     # python download.py - downloads all datasets
     # python download.py BIDMC CAPNO - downloads specified
+    # python download.py WildPPG PTT-PPG - external test sets (see EXTERNAL_DATASETS)
     failed = []
     for name in sys.argv[1:] or DATASETS:
         try:
