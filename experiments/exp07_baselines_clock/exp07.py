@@ -32,7 +32,8 @@ WIN = 8                        # s, non-overlapping windows
 CALIB = 120                    # s, start of every record = calibration, never tested
 TEMPLATE = (-0.25, 0.45)       # s around the R-peak
 LAG_MAX = 5.0                  # s, coarse PPG-ECG shift searched by IBI cross-correlation
-LAG_LOCAL = 1.0                # s, refinement of the shift inside every 60 s block
+SEG = 300                      # s, segments for the coarse shift; their lags are pooled by the median
+SEG_MIN_CORR = 0.5             # a segment counts only if its IBI cross-correlation peak is at least this
 MATCH_TOL = 0.15               # s, a PPG beat is matched to an R-peak within this of R + shift
 BLOCK, STEP = 60, 30           # s, delay blocks for part B
 TOLS = [0.05, 0.10, 0.15]      # s, R-peak F1 tolerances
@@ -145,12 +146,22 @@ def ppg_upstrokes(ppg_f, fs):
     return np.array(out)
 
 
+def clean_ibi(beats):
+    # Drop IBIs outside 0.3-2.0 s or more than 20% off the median of their 5 neighbours (missed or extra beats)
+    rr, t = np.diff(beats), beats[1:]
+    if len(rr) < 3:
+        return t, rr
+    med = pd.Series(rr).rolling(5, center=True, min_periods=1).median().to_numpy()
+    ok = (rr > 0.3) & (rr < 2.0) & (np.abs(rr - med) < 0.2 * med)
+    return t[ok], rr[ok]
+
+
 def ibi_series(beats, t0, t1, fs=10.0):
     t = np.arange(t0, t1, 1 / fs)
-    if len(beats) < 3:
+    bt, rr = clean_ibi(beats[(beats >= t0 - 10) & (beats < t1 + 10)])
+    if len(rr) < 3:
         return t, np.zeros_like(t)
-    rr = np.diff(beats)
-    y = np.interp(t, beats[1:], rr)
+    y = np.interp(t, bt, rr)
     return t, (y - y.mean()) / (y.std() + 1e-9)
 
 
@@ -189,10 +200,25 @@ def block_lag(rb, p, lag0, half=0.5, bin_s=0.01):
     return float(edges[int(np.argmax(h))] + bin_s / 2)
 
 
+def coarse_lag(r, p, dur):
+    # IBI cross-correlation (+-5 s) in 5 min segments; median lag over the segments with a clear peak.
+    # One record-wide correlation fails on long records: little heart-rate variability at rest and noisy PPG beats in motion.
+    lags, corrs = [], []
+    for s0 in np.arange(0, max(dur - SEG, 0) + 1e-9, SEG):
+        L, c = xcorr_lag(r, p, s0, min(s0 + SEG, dur), LAG_MAX)
+        corrs.append(c)
+        if c >= SEG_MIN_CORR:
+            lags.append(L)
+    if lags:
+        return float(np.median(lags)), {"segments": len(corrs), "used": len(lags), "lag_iqr": float(np.subtract(*np.percentile(lags, [75, 25])))}
+    L, c = xcorr_lag(r, p, 0, dur, LAG_MAX)
+    return L, {"segments": len(corrs), "used": 0, "fallback_corr": c}
+
+
 def matched_delays(r, p, dur):
-    # Coarse lag over the record (IBI cross-correlation, +-5 s), then per 60 s block the mode of PPG - R
+    # Coarse lag (IBI cross-correlation, +-5 s, see coarse_lag), then per 60 s block the mode of PPG - R
     # around it, then every R-peak is matched to the PPG front nearest to R + block lag (within 150 ms)
-    lag0, c0 = xcorr_lag(r, p, 0, dur, LAG_MAX)
+    lag0, c0 = coarse_lag(r, p, dur)
     lag0 = block_lag(r, p, lag0)  # the IBI lag has 100 ms steps; the record-wide mode refines it
     times, delays = [], []
     for b0 in np.arange(0, max(dur - BLOCK, 0) + 1e-9, BLOCK):
@@ -563,11 +589,17 @@ def preview(root, out):
             "dataset": rec["dataset"], "fs": p["fs"], "duration_min": p["dur"] / 60, "info": p["info"],
             "r_peaks_ours": len(p["ours"]), "reference_peaks": len(p["ref"]), "agreement_ours_vs_reference": p["agree"],
             "polarity": {str(s): {k: v for k, v in d.items() if k in ["lag0", "xcorr", "iqr", "matched_share"]}
-                         | {"median_delay_ms": 1000 * float(np.median(d["delay"])) if len(d["delay"]) else None}
+                         | {"median_delay_ms": 1000 * float(np.median(d["delay"])) if len(d["delay"]) else None,
+                            # R -> PPG front at the finger or wrist is physiologically ~50-600 ms; outside it the matching failed
+                            "delay_plausible": bool(len(d["delay"]) and 0.05 < np.median(d["delay"]) < 0.6)}
                          for s, d in p["pol"].items()},
             "windows": len(bad), "bad_share": float(np.mean([b is not None for b in bad])),
             "bad_reasons": {k: bad.count(k) for k in set(bad) if k},
         }
+        # Beat times only (small), to debug the matching on the laptop without the raw signals
+        np.savez_compressed(out / f"beats_{rec['dataset']}_{rec['record']}.npz", r=p["r"], ours=p["ours"],
+                            ppg_pos=p["pol"][1]["beats"], ppg_neg=p["pol"][-1]["beats"], dur=p["dur"],
+                            activity=np.array([w["activity"] for w in p["wins"]]))
         if rec["dataset"] == "PTT-PPG":
             s, fs, _ = read_wfdb_212(rec["path"])
             report[rec["record"]]["pleth_stats"] = {c: {"mean": float(np.mean(s[c])), "std": float(np.std(s[c]))}
