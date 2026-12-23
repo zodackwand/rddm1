@@ -41,7 +41,13 @@ N_BOOT = 2000
 PTT_PPG = "pleth_2"            # infrared, distal phalanx by the README channel list (the hardware list says pleth_1)
 DALIA_ACTIVITY = {0: "transient", 1: "sitting", 2: "stairs", 3: "table_soccer", 4: "cycling",
                   5: "driving", 6: "lunch", 7: "walking", 8: "working"}
-BASELINES = ["B0", "B1", "B2", "B3", "B4", "B5", "B3_local", "B1_local"]
+BASELINES = ["B0", "B1", "B2", "B3", "B3_match", "B3_snap", "B4", "B5", "B3_local", "B1_local"]
+# PTT-PPG: ECG and PPG on one device, so there is no clock offset and the R -> finger PPG front delay is physiological.
+# The search is limited to 0.1-0.4 s (narrower than the shortest RR, so a neighbouring beat cannot be taken).
+# v1 searched +-5 s and on 8 of 66 walk / run records locked onto other beats (median delays -5..+5 s).
+LAG_RANGE = {"PTT-PPG": (0.1, 0.4)}
+VALID_MATCHED = 0.8            # a record's delays count for the population delay only if this share of R-peaks matched
+SNAP_TOL = 0.15                # s, B3_match / B3_snap: a PPG-derived beat within this of a true R counts as found
 
 # Bad 8 s windows, rule fixed in advance (ECG side only, so PPG quality cannot favour the PPG baselines,
 # plus flat or clipped PPG which no method can use):
@@ -215,7 +221,22 @@ def coarse_lag(r, p, dur):
     return L, {"segments": len(corrs), "used": 0, "fallback_corr": c}
 
 
-def matched_delays(r, p, dur):
+def matched_delays(r, p, dur, lag_range=None):
+    if lag_range is not None:
+        # One device: per 60 s block the mode of PPG - R inside the physiological range, then nearest-front matching
+        lo, hi = lag_range
+        times, delays = [], []
+        for b0 in np.arange(0, max(dur - BLOCK, 0) + 1e-9, BLOCK):
+            last = b0 + BLOCK >= dur - BLOCK
+            rb = r[(r >= b0) & ((r < b0 + BLOCK) | last)]
+            lag = block_lag(rb, p, (lo + hi) / 2, half=(hi - lo) / 2)
+            t, dl = match(rb, p, lag)
+            times.append(t)
+            delays.append(dl)
+            if last:
+                break
+        return (np.concatenate(times) if times else np.zeros(0), np.concatenate(delays) if delays else np.zeros(0),
+                (lo + hi) / 2, {"lag_range": lag_range})
     # Coarse lag (IBI cross-correlation, +-5 s, see coarse_lag), then per 60 s block the mode of PPG - R
     # around it, then every R-peak is matched to the PPG front nearest to R + block lag (within 150 ms)
     lag0, c0 = coarse_lag(r, p, dur)
@@ -263,7 +284,7 @@ def prepare(rec, keep_signals=False):
     pol = {}
     for sign in [1, -1]:
         p = ppg_upstrokes(sign * ppg_f, pfs)
-        t, dl, lag0, c0 = matched_delays(r, p, dur)
+        t, dl, lag0, c0 = matched_delays(r, p, dur, LAG_RANGE.get(rec["dataset"]))
         iqr = float(np.subtract(*np.percentile(dl, [75, 25]))) if len(dl) > 10 else np.inf
         pol[sign] = {"beats": p, "t": t, "delay": dl, "lag0": lag0, "xcorr": c0, "iqr": iqr,
                      "matched_share": len(dl) / max(len(r), 1)}
@@ -367,6 +388,20 @@ def window_metrics(y, truth, ref_beats):
 
 
 # ---------------------------------------------------------------- phase 2: baselines for one record
+def pair_beats(est, ref, tol=SNAP_TOL):
+    """One-to-one pairs of estimated and true beats within tol, nearest first. Returns (pairs, unmatched est, missed ref)."""
+    cand = sorted((abs(e - q), i, j) for i, e in enumerate(est) for j, q in enumerate(ref) if abs(e - q) <= tol)
+    ui, uj, pairs = set(), set(), []
+    for _, i, j in cand:
+        if i not in ui and j not in uj:
+            ui.add(i)
+            uj.add(j)
+            pairs.append((i, j))
+    extra = [i for i in range(len(est)) if i not in ui]
+    missed = [j for j in range(len(ref)) if j not in uj]
+    return pairs, extra, missed
+
+
 def evaluate_record(job):
     warnings.filterwarnings("ignore")
     prep, pop_tpl, pop_delay, sign = job
@@ -393,7 +428,7 @@ def evaluate_record(job):
             blk_train[b0] = (period, float(phases[int(np.argmin(cost))]))
     centers = blocks + BLOCK / 2
 
-    rows = []
+    rows, timing = [], []
     for w in wins:
         if w["calib"] or w["bad"] is not None:
             continue
@@ -408,6 +443,30 @@ def evaluate_record(job):
         gen["B1"] = zs(synth(np.arange(phase - rr, WIN + rr, rr), pop_tpl))
         gen["B2"] = zs(synth(pw - pop_delay, pop_tpl))
         gen["B3"] = zs(synth(pw - own_delay, pop_tpl)) if np.isfinite(own_delay) else None
+        if np.isfinite(own_delay):
+            # Decompose B3 -> B4: est = beats from PPG, ref = true R (with 1 s margins so edge beats pair correctly)
+            est = pw - own_delay
+            ref_ext = r[(r >= t0 - 1) & (r < t0 + WIN + 1)] - t0
+            pairs, extra, missed = pair_beats(est, ref_ext)
+            found = [est[i] for i, _ in pairs]
+            # B3_match: found beats at their PPG time, missed beats added from the ECG, extra beats removed
+            gen["B3_match"] = zs(synth(np.array(found + [ref_ext[j] for j in missed]), pop_tpl))
+            # B3_snap: found beats moved onto the true R, extra beats kept, missed beats still missing
+            gen["B3_snap"] = zs(synth(np.array([ref_ext[j] for _, j in pairs] + [est[i] for i in extra]), pop_tpl))
+        else:
+            gen["B3_match"] = gen["B3_snap"] = None
+        # Signed time error of every beat of B2 and B3 inside the window (synthetic beat - nearest true R)
+        if len(ref_beats):
+            for name, delay in [("B2", pop_delay), ("B3", own_delay)]:
+                if not np.isfinite(delay):
+                    continue
+                e = pw - delay
+                e = e[(e >= 0) & (e < WIN)]
+                ref_ext = r[(r >= t0 - 2) & (r < t0 + WIN + 2)] - t0
+                for x in e:
+                    err = x - ref_ext[int(np.argmin(np.abs(ref_ext - x)))]
+                    timing.append({"record": prep["rec"]["record"], "subject": prep["rec"]["subject"],
+                                   "activity": w["activity"], "baseline": name, "err_ms": 1000 * float(err)})
         gen["B4"] = zs(synth(ref_beats, pop_tpl))
         gen["B5"] = zs(synth(ref_beats, own_tpl)) if own_tpl is not None else None
         dl = blk_delay.get(b, np.nan) if b is not None else np.nan
@@ -427,7 +486,10 @@ def evaluate_record(job):
                 m["pearson"], m["hr_err"] = np.nan, np.nan
             rows.append({"dataset": prep["rec"]["dataset"], "activity": w["activity"], "subject": prep["rec"]["subject"],
                          "record": prep["rec"]["record"], "window": w["k"], "baseline": name, **m})
-    return rows, {"record": prep["rec"]["record"], "own_delay": own_delay, "own_template": own_tpl is not None}
+    return rows, {"record": prep["rec"]["record"], "subject": prep["rec"]["subject"], "own_delay": own_delay,
+                  "pop_delay": pop_delay, "matched_share": pol["matched_share"],
+                  "record_median_delay": float(np.median(d_val)) if len(d_val) else np.nan,
+                  "own_template": own_tpl is not None, "timing": timing}
 
 
 # ---------------------------------------------------------------- part B: delays over time
@@ -528,6 +590,20 @@ def figure_delays(blocks, path):
         ax.legend(fontsize=6, ncol=8)
     fig.tight_layout()
     fig.savefig(path, dpi=120)
+    plt.close(fig)
+
+
+def figure_timing(timing, path):
+    fig, axes = plt.subplots(1, 2, figsize=(13, 4), sharey=True)
+    for ax, name in zip(axes, ["B2", "B3"]):
+        e = timing.loc[timing["baseline"] == name, "err_ms"]
+        e = e[e.abs() <= 400]
+        ax.hist(e, bins=np.arange(-400, 401, 10))
+        ax.axvline(0, color="k", lw=0.8)
+        ax.set_title(f"{name}: beat time - nearest true R, ms (median {e.median():+.0f}, |e|<=50 ms {np.mean(e.abs() <= 50):.2f})")
+        ax.set_xlabel("ms")
+    fig.tight_layout()
+    fig.savefig(path, dpi=110)
     plt.close(fig)
 
 
@@ -657,8 +733,9 @@ def full(root, out, workers, datasets=None):
         tpl = beat_template(p["wins"], p["r"], lambda w: not w["calib"])
         if tpl is not None:
             subj_tpl.setdefault((p["rec"]["dataset"], s), []).append(tpl)
-        dl = p["pol"][sign_of[p["rec"]["dataset"]]]["delay"]
-        if len(dl):
+        pol = p["pol"][sign_of[p["rec"]["dataset"]]]
+        dl = pol["delay"]
+        if len(dl) and pol["matched_share"] >= VALID_MATCHED:
             subj_delay.setdefault((p["rec"]["dataset"], s), []).append(dl)
     subj_tpl = {k: np.mean(v, axis=0) for k, v in subj_tpl.items()}
     subj_delay = {k: float(np.median(np.concatenate(v))) for k, v in subj_delay.items()}
@@ -667,12 +744,18 @@ def full(root, out, workers, datasets=None):
         ds, s = p["rec"]["dataset"], p["rec"]["subject"]
         others_t = [v for (d, q), v in subj_tpl.items() if d == ds and q != s]
         others_d = [v for (d, q), v in subj_delay.items() if d == ds and q != s]
-        pops[s] = (np.mean(others_t, axis=0), float(np.mean(others_d)))
+        pops[s] = (np.mean(others_t, axis=0), float(np.median(others_d)))  # v1: mean, pulled by broken records
 
     jobs = [(p, *pops[p["rec"]["subject"]], sign_of[p["rec"]["dataset"]]) for p in preps]
     with ProcessPoolExecutor(workers) as pool:
         results = list(pool.map(evaluate_record, jobs))
     df = pd.DataFrame([row for rows, _ in results for row in rows])
+    timing = pd.DataFrame([t for _, rr in results for t in rr.pop("timing")])
+    timing.to_csv(out / "timing_errors.csv.gz", index=False)
+    delays_tab = pd.DataFrame([{k: v for k, v in rr.items()} for _, rr in results])
+    delays_tab["own_minus_pop_ms"] = 1000 * (delays_tab["own_delay"] - delays_tab["pop_delay"])
+    delays_tab.to_csv(out / "delays_records.csv", index=False)
+    figure_timing(timing, out / "fig4_timing_b2_b3.png")
     df.to_csv(out / "results_windows.csv.gz", index=False)
     per = df.groupby(["dataset", "activity", "subject", "baseline"])[METRICS].mean().reset_index()
     per.to_csv(out / "results.csv", index=False)

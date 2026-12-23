@@ -20,6 +20,10 @@ from exp07 import TOLS, WIN, bp, f1, ppg_upstrokes, r_peaks, read_atr, read_wfdb
 ENV_FS = 10      # Hz, accelerometer envelopes
 TAP_SPAN = 300   # s, start and end of the record kept at a higher rate for the double tap
 TAP_FS = 100     # Hz, chest accelerometer for the tap snippets (wrist stays at its 32 Hz)
+LOCK = 3.0       # s, R-locked averages span -LOCK..+LOCK
+LOCK_SEG = 600   # s, R-locked averages are kept per 10 min segment (the clock moves), rest beats only
+WESAD_LABEL = {0: "transient", 1: "baseline", 2: "stress", 3: "amusement", 4: "meditation"}
+REST = {"sitting", "working", "baseline", "meditation"}
 
 
 def envelope(acc, fs):
@@ -36,8 +40,21 @@ def jerk_mag(acc, fs, out_fs):
     return resample_poly(mag, out_fs, int(fs)) if out_fs != fs else mag
 
 
+def r_locked(x, fs, r, keep):
+    """Mean of x around the R-peaks in `keep`, -LOCK..+LOCK s, per LOCK_SEG segment: dict segment start -> (n, mean)."""
+    half = int(LOCK * fs)
+    out = {}
+    for s0 in np.arange(0, r.max() if len(r) else 0, LOCK_SEG):
+        sel = r[(r >= s0) & (r < s0 + LOCK_SEG) & keep(r)]
+        segs = [x[int(t * fs) - half:int(t * fs) + half] for t in sel if int(t * fs) - half >= 0 and int(t * fs) + half <= len(x)]
+        if len(segs) >= 30:
+            out[int(s0)] = (len(segs), np.mean(segs, axis=0).astype(np.float32))
+    return out
+
+
 def dalia(job):
-    path, out = job
+    path, out = job[:2]
+    dataset = job[2] if len(job) > 2 else "DaLiA"
     warnings.filterwarnings("ignore")
     s = os.path.basename(path)[:-4]
     with open(path, "rb") as f:
@@ -50,25 +67,43 @@ def dalia(job):
                  "ecg_700": len(ecg) / 700, "acc_chest_700": len(acc_c) / 700}
     dur = min(durations.values())
 
-    ref = np.asarray(d["rpeaks"]).ravel() / 700.0
     ours = r_peaks(bp(ecg, 700, 0.5), 700)
+    ref = np.asarray(d["rpeaks"]).ravel() / 700.0 if "rpeaks" in d else ours  # WESAD has no R-peaks: ours
     agree = {}
     for tol in TOLS:
         vals = [f1(ours[(ours >= t) & (ours < t + WIN)], ref[(ref >= t) & (ref < t + WIN)], tol)
                 for t in range(0, int(dur) - WIN, WIN)]
         agree[f"f1_{int(tol * 1000)}ms"] = float(np.mean(vals))
     ppg_f = bp(bvp, 64, 0.5, 8)
-    a4 = np.asarray(d["activity"]).ravel().astype(int)
+    if dataset == "DaLiA":
+        a4 = np.asarray(d["activity"]).ravel().astype(int)
+        act1 = np.array([DALIA_ACTIVITY.get(v, str(v)) for v in a4[::4]])
+    else:
+        lab = np.asarray(d["label"]).ravel().astype(int)
+        act1 = np.array([WESAD_LABEL.get(v, f"label{v}") for v in lab[::700]])
+    rest = lambda t: np.isin(act1[np.minimum(t.astype(int), len(act1) - 1)], list(REST))
+
+    # Point 4: R-locked means in rest. Chest accelerometer (same RespiBAN as the ECG): seismocardiogram per axis,
+    # band-pass 5-40 Hz, at 100 Hz. BVP (E4): pulse wave at 64 Hz. Wrist accelerometer magnitude: should show no beat.
+    scg = {ax: resample_poly(sosfiltfilt(butter(2, [5, 40], "bandpass", fs=700, output="sos"), acc_c[:, i]), 1, 7)
+           for i, ax in enumerate("xyz")}
+    locked = {f"scg_{ax}": r_locked(v, 100, ref, rest) for ax, v in scg.items()}
+    locked["bvp"] = r_locked(ppg_f, 64, ref, rest)
+    locked["accw"] = r_locked(np.linalg.norm(acc_w, axis=1), 32, ref, rest)
+    locked_arrays = {f"lock_{k}_{s0}": v[1] for k, segs in locked.items() for s0, v in segs.items()}
+    locked_n = {f"{k}_{s0}": v[0] for k, segs in locked.items() for s0, v in segs.items()}
 
     n_tap_c, n_tap_w = TAP_SPAN * TAP_FS, TAP_SPAN * 32
     jc, jw = jerk_mag(acc_c, 700, TAP_FS), jerk_mag(acc_w, 32, 32)
     np.savez_compressed(
-        out / f"DaLiA_{s}.npz", r=ref[ref < dur], ours=ours, ppg_pos=ppg_upstrokes(ppg_f, 64), ppg_neg=ppg_upstrokes(-ppg_f, 64),
-        dur=dur, activity_1hz=np.array([DALIA_ACTIVITY.get(v, str(v)) for v in a4[::4]]),
+        out / f"{dataset}_{s}.npz", r=ref[ref < dur], ours=ours, ppg_pos=ppg_upstrokes(ppg_f, 64), ppg_neg=ppg_upstrokes(-ppg_f, 64),
+        dur=dur, activity_1hz=act1,
+        bvp_raw=bvp.astype(np.float32), accw_xyz=acc_w.astype(np.float32), **locked_arrays,
         env_chest=envelope(acc_c, 700), env_wrist=envelope(acc_w, 32),
         tap_chest_start=jc[:n_tap_c], tap_chest_end=jc[-n_tap_c:], tap_wrist_start=jw[:n_tap_w], tap_wrist_end=jw[-n_tap_w:],
         tap_chest_end_t0=(len(jc) - n_tap_c) / TAP_FS, tap_wrist_end_t0=(len(jw) - n_tap_w) / 32)
-    return s, {"file": path, "durations_s": durations, "r_ours_vs_pkl": agree, "r_pkl": int(len(ref)), "r_ours": int(len(ours))}
+    return f"{dataset}_{s}", {"file": path, "durations_s": durations, "r_ours_vs_pkl": agree, "r_pkl": int(len(ref)),
+                              "r_ours": int(len(ours)), "r_locked_beats": locked_n}
 
 
 def ptt(job):
@@ -89,6 +124,7 @@ def main():
     parser.add_argument("--root", default="datasets")
     parser.add_argument("--subjects", nargs="*", default=[])
     parser.add_argument("--ptt", action="store_true")
+    parser.add_argument("--wesad", nargs="*", default=[], help="WESAD subjects, e.g. S2 S3 S4")
     parser.add_argument("--out", required=True)
     parser.add_argument("--workers", type=int, default=int(os.environ.get("SLURM_CPUS_PER_TASK", 1)))
     args = parser.parse_args()
@@ -96,6 +132,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     root = Path(args.root)
     jobs_d = [(str(root / f"DALIA/raw/PPG_FieldStudy/{s}/{s}.pkl"), out) for s in args.subjects]
+    jobs_d += [(str(root / f"WESAD/raw/WESAD/{s}/{s}.pkl"), out, "WESAD") for s in args.wesad]
     jobs_p = [(h, out) for h in sorted(map(str, (root / "PTT-PPG/raw").glob("s*_*.hea")))] if args.ptt else []
     info = {}
     with ProcessPoolExecutor(args.workers) as pool:

@@ -26,7 +26,7 @@ ACC_PERIODIC = 0.5                           # highest secondary peak of the che
 
 # Beat lag: windows, lag grid, quality = share of R-peaks with a PPG front within +-TOL of R + L
 BEAT_WIN, BEAT_STEP, BEAT_MAX, GRID, TOL = 120, 60, 5.0, 0.01, 0.05
-REST = {"sitting", "working", "sit"}
+REST = {"sitting", "working", "sit", "baseline", "meditation"}  # DaLiA, PTT-PPG, WESAD
 
 # Tracker: piecewise-linear lag with rare jumps (dynamic programming over windows).
 # Cost of a step d between neighbouring windows: SLOPE_COST * |d| if |d| <= DRIFT_MAX, else JUMP_COST.
@@ -215,7 +215,7 @@ def synthetic_ptt(data, cfg, rng, n_cases=3):
 
 
 # ---------------------------------------------------------------- figures
-def figure_subject(s, d, wins, lags, mids, acc, taps, path):
+def figure_subject(s, d, wins, lags, mids, acc, taps, path, args_dataset="DaLiA"):
     fig, axes = plt.subplots(2, 1, figsize=(15, 9), sharex=True, gridspec_kw={"height_ratios": [1, 1.3]})
     ax = axes[0]
     acts = d["activity_1hz"]
@@ -236,7 +236,7 @@ def figure_subject(s, d, wins, lags, mids, acc, taps, path):
     ax.set_ylabel("lag, s (wrist/PPG later than chest/ECG)")
     ax.set_ylim(-5.5, 5.5)
     ax.legend(fontsize=7, ncol=3, loc="upper right")
-    ax.set_title(f"DaLiA {s}: clock lag from accelerometers and from beats (grey = rest: sitting, working)")
+    ax.set_title(f"{args_dataset} {s}: clock lag from accelerometers and from beats (grey = rest: sitting, working)")
     Q = np.array([w["q"] for w in wins]).T
     axes[1].imshow(Q, aspect="auto", origin="lower", extent=[mids[0] / 60, mids[-1] / 60, LAGS[0], LAGS[-1]], cmap="viridis")
     axes[1].plot(mids / 60, lags, "w-", lw=0.8)
@@ -255,6 +255,7 @@ def main():
     parser.add_argument("--subjects", nargs="*", default=["S1", "S2", "S3"])
     parser.add_argument("--out", required=True)
     parser.add_argument("--synthetic-only", action="store_true")
+    parser.add_argument("--dataset", default="DaLiA", help="DaLiA or WESAD (file prefix of extract.py)")
     args = parser.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -280,7 +281,7 @@ def main():
 
     info = json.load(open(Path(args.data) / "extract_info.json"))
     dal_rows, summary = [], {}
-    loaded = {s: np.load(Path(args.data) / f"DaLiA_{s}.npz") for s in args.subjects}
+    loaded = {s: np.load(Path(args.data) / f"{args.dataset}_{s}.npz") for s in args.subjects}
     for i, s in enumerate(args.subjects):
         d = loaded[s]
         r, p, dur = d["r"], d["ppg_pos"], float(d["dur"])
@@ -304,7 +305,7 @@ def main():
                        "q_minus_rr": w["neighbour_q"][0], "q_plus_rr": w["neighbour_q"][1], "activity": w["activity"],
                        "tracker_lag": l} for w, l in zip(wins, lags)]).to_csv(out / f"beat_lags_{s}.csv", index=False)
         np.save(out / f"quality_{s}.npy", np.array([w["q"] for w in wins], dtype=np.float32))
-        figure_subject(s, d, wins, lags, mids, acc, taps, out / f"fig_clock_{s}.png")
+        figure_subject(s, d, wins, lags, mids, acc, taps, out / f"fig_clock_{s}.png", args.dataset)
         a = acc[acc["accepted"]]
         if len(a) >= 3:
             al = np.interp(mids, a["t_mid"], a["lag"])
@@ -315,7 +316,7 @@ def main():
                                             "q75": float(np.percentile(diff, 75)),
                                             "corr_beat_acc": float(np.corrcoef(lags[inside], al[inside])[0, 1]),
                                             "corr_diff_rr": float(np.corrcoef(diff, rr)[0, 1])}
-        summary[s] |= {"extract": info.get(s), "acc_windows": len(acc), "acc_accepted": int(len(a)),
+        summary[s] |= {"extract": info.get(f"{args.dataset}_{s}", info.get(s)), "acc_windows": len(acc), "acc_accepted": int(len(a)),
                        "acc_lag_median": float(a["lag"].median()) if len(a) else None,
                        "beat_tracker_lag_median": float(np.median(lags)),
                        "beat_tracker_lag_range": [float(lags.min()), float(lags.max())]}
