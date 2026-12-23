@@ -11,15 +11,23 @@
 # Exp 07 in one command, from the repo root:
 #   bash experiments/exp07_baselines_clock/run.sh preview   one subject per dataset, peaks over the signals
 #   bash experiments/exp07_baselines_clock/run.sh full      the whole experiment
+#   bash experiments/exp07_baselines_clock/run.sh extract S1 S2 S3   clock check: compact beat / accelerometer data
+#                                                           of these DaLiA subjects and all PTT-PPG records, for the laptop
 # No model, so no GPU: the work is peak detection and templates, parallel over records on a CPU node.
 set -euo pipefail
 EXP=experiments/exp07_baselines_clock
-MODE=${1:?preview or full}
+MODE=${1:?preview, full or extract}
+shift
+SUBJECTS="$*"
 if [ -z "${SLURM_JOB_ID:-}" ]; then
   cd "$(dirname "$0")/../.."
   mkdir -p $EXP/logs
-  exec sbatch --job-name=exp07-$MODE $EXP/run.sh "$MODE"
+  exec sbatch --job-name=exp07-$MODE $EXP/run.sh "$MODE" $SUBJECTS
 fi
 cd "$SLURM_SUBMIT_DIR"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
-.venv/bin/python $EXP/exp07.py "$MODE" --root datasets --out $EXP/results/$MODE
+if [ "$MODE" = extract ]; then
+  .venv/bin/python $EXP/extract.py --root datasets --ptt --subjects $SUBJECTS --out $EXP/results/extract
+else
+  .venv/bin/python $EXP/exp07.py "$MODE" --root datasets --out $EXP/results/$MODE
+fi
