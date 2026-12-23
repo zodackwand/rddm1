@@ -22,7 +22,7 @@ TAP_FS_CHEST, TAP_FS_WRIST = 100, 32
 # Accelerometer lag: windows, search range and the acceptance rule
 ACC_WIN, ACC_STEP, ACC_MAX = 180, 60, 10.0
 ACC_MIN_PEAK, ACC_MIN_GAP = 0.5, 0.15        # peak correlation, and its lead over the best peak >= 1 s away
-ACC_PERIODIC = 0.5                           # max autocorrelation of the chest envelope at 0.5-5 s: above = periodic motion
+ACC_PERIODIC = 0.5                           # highest secondary peak of the chest envelope autocorrelation (0.5-5 s): above = periodic motion
 
 # Beat lag: windows, lag grid, quality = share of R-peaks with a PPG front within +-TOL of R + L
 BEAT_WIN, BEAT_STEP, BEAT_MAX, GRID, TOL = 120, 60, 5.0, 0.01, 0.05
@@ -132,8 +132,12 @@ def acc_lags(env_c, env_w):
         top = int(np.nanargmax(curve))
         far = np.abs(np.arange(-maxk, maxk + 1) - (top - maxk)) >= ENV_FS  # >= 1 s away from the top
         second = float(np.nanmax(np.where(far, curve, np.nan)))
+        # Periodicity: a smooth envelope always has a high autocorrelation at short lags, so only real secondary peaks count
         ac = np.correlate(a, a, "full")[len(a) - 1:] / len(a)
-        periodic = float(np.max(ac[int(0.5 * ENV_FS):int(5 * ENV_FS)]))
+        seg = ac[:int(5 * ENV_FS) + 1]
+        pk, _ = find_peaks(seg)
+        pk = pk[pk >= int(0.5 * ENV_FS)]
+        periodic = float(seg[pk].max()) if len(pk) else 0.0
         ok = curve[top] >= ACC_MIN_PEAK and curve[top] - second >= ACC_MIN_GAP and periodic <= ACC_PERIODIC
         rows.append({"t_mid": (s0 + ACC_WIN * ENV_FS / 2) / ENV_FS, "lag": (top - maxk) / ENV_FS, "peak": float(curve[top]),
                      "gap": float(curve[top] - second), "periodic": periodic, "accepted": bool(ok)})
@@ -302,6 +306,15 @@ def main():
         np.save(out / f"quality_{s}.npy", np.array([w["q"] for w in wins], dtype=np.float32))
         figure_subject(s, d, wins, lags, mids, acc, taps, out / f"fig_clock_{s}.png")
         a = acc[acc["accepted"]]
+        if len(a) >= 3:
+            al = np.interp(mids, a["t_mid"], a["lag"])
+            inside = (mids > a["t_mid"].min()) & (mids < a["t_mid"].max())
+            diff = lags[inside] - al[inside]
+            rr = np.array([w["rr"] for w in wins])[inside]
+            summary[s]["beat_minus_acc"] = {"median": float(np.median(diff)), "q25": float(np.percentile(diff, 25)),
+                                            "q75": float(np.percentile(diff, 75)),
+                                            "corr_beat_acc": float(np.corrcoef(lags[inside], al[inside])[0, 1]),
+                                            "corr_diff_rr": float(np.corrcoef(diff, rr)[0, 1])}
         summary[s] |= {"extract": info.get(s), "acc_windows": len(acc), "acc_accepted": int(len(a)),
                        "acc_lag_median": float(a["lag"].median()) if len(a) else None,
                        "beat_tracker_lag_median": float(np.median(lags)),

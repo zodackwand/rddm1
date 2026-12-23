@@ -10,7 +10,7 @@
 
 # Exp 07 in one command, from the repo root:
 #   bash experiments/exp07_baselines_clock/run.sh preview   one subject per dataset, peaks over the signals
-#   bash experiments/exp07_baselines_clock/run.sh full      the whole experiment
+#   bash experiments/exp07_baselines_clock/run.sh full PTT-PPG   the whole experiment on PTT-PPG only (DaLiA waits for the clock check)
 #   bash experiments/exp07_baselines_clock/run.sh extract S1 S2 S3   clock check: compact beat / accelerometer data
 #                                                           of these DaLiA subjects and all PTT-PPG records, for the laptop
 # No model, so no GPU: the work is peak detection and templates, parallel over records on a CPU node.
@@ -29,5 +29,6 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 if [ "$MODE" = extract ]; then
   .venv/bin/python $EXP/extract.py --root datasets --ptt --subjects $SUBJECTS --out $EXP/results/extract
 else
-  .venv/bin/python $EXP/exp07.py "$MODE" --root datasets --out $EXP/results/$MODE
+  DS=${SUBJECTS:+--datasets $SUBJECTS}
+  .venv/bin/python $EXP/exp07.py "$MODE" --root datasets --out $EXP/results/$MODE${SUBJECTS:+_${SUBJECTS// /_}} $DS
 fi

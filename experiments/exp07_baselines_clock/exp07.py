@@ -636,9 +636,9 @@ def preview(root, out):
 
 
 # ---------------------------------------------------------------- full run
-def full(root, out, workers):
+def full(root, out, workers, datasets=None):
     rng = np.random.default_rng(SEED)
-    recs = list_records(root)
+    recs = [r for r in list_records(root) if not datasets or r["dataset"] in datasets]
     print(f"{len(recs)} records", flush=True)
     with ProcessPoolExecutor(workers) as pool:
         preps = list(pool.map(prepare, recs))
@@ -715,12 +715,13 @@ def main():
     parser.add_argument("mode", choices=["preview", "full"])
     parser.add_argument("--root", default="datasets")
     parser.add_argument("--out", required=True)
+    parser.add_argument("--datasets", nargs="*", default=None, help="full mode: only these (PTT-PPG, DaLiA)")
     parser.add_argument("--workers", type=int, default=int(os.environ.get("SLURM_CPUS_PER_TASK", 1)))
     args = parser.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     np.random.seed(SEED)
-    (preview if args.mode == "preview" else lambda r, o: full(r, o, args.workers))(Path(args.root), out)
+    (preview if args.mode == "preview" else lambda r, o: full(r, o, args.workers, args.datasets))(Path(args.root), out)
 
 
 if __name__ == "__main__":
