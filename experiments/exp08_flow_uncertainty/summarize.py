@@ -50,8 +50,8 @@ def main():
     tab.to_csv(res / "summary.csv", index=False)
     seeds = df.groupby(["sd", "label"]).seed.nunique().rename("seeds").reset_index()
     tab = tab.merge(seeds, on=["sd", "label"])
-    order = ["B2", "B3", "B4", "reg"] + [f"fm_{s}" for s in (1, 2, 5, 10, 25)] + ["mf_1", "mf_2", "ae"]
-    tab["o"] = tab.label.map({l: i for i, l in enumerate(order)})
+    order = ["B2", "B3", "B4", "reg"] + [f"fm_{s}" for s in (1, 2, 5, 10, 25)] + ["mf_1", "mf_2", "mfi_1", "mfi_2", "ae"]
+    tab["o"] = tab.label.map(lambda l: next((i for i, o in enumerate(order) if l == o or l.startswith(o.split("_")[0] + "_v2")), 99))
     for sd, g in tab.sort_values("o").groupby("sd"):
         print(f"\n== shift SD {sd} ms")
         print(g.set_index("label")[["people", "seeds"] + METRICS].round(3).to_string())
@@ -75,8 +75,9 @@ def main():
             diff = (g[m] - b2[m].reindex(g.index)).dropna().to_numpy()
             bs = diff[rng.integers(0, len(diff), (N_BOOT, len(diff)))].mean(1)
             lo, hi = np.percentile(bs, [2.5, 97.5])
+            # As written in PREREG.md this reduces to mean >= 0 (lo > 0 implies it); both columns kept until a margin is set
             pair_rows.append({"sd": sd, "label": label, "metric": m, "minus_B2": diff.mean(), "lo": lo, "hi": hi,
-                              "not_worse": lo > -0.0 or diff.mean() >= 0})
+                              "mean_ge_0": diff.mean() >= 0, "ci_above_0": lo > 0})
     pair = pd.DataFrame(pair_rows)
     pair.to_csv(res / "paired_vs_B2.csv", index=False)
     print("\n== model minus B2, paired by person (95% CI)")

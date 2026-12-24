@@ -260,6 +260,7 @@ def main():
             if cu is not None:
                 cv.append(cu)
         ys = np.concatenate(ys)
+        np.save(out / f"y_steps{steps}.npy", ys.astype(np.float16))  # all outputs: metrics can be recomputed without a GPU
         examples[f"y_steps{steps}"] = ys[:8]
         if cv:
             cv = np.concatenate(cv)
@@ -296,7 +297,7 @@ def main():
     import shutil
     dst = Path(a.results) / name
     dst.mkdir(parents=True, exist_ok=True)
-    for f in ["windows.csv.gz", "timing.csv.gz", "spread.csv.gz", "loss.csv", "val.csv", "examples.npz", "meta.json"]:
+    for f in [*[f"y_steps{st}.npy" for st in steps_list], "windows.csv.gz", "timing.csv.gz", "spread.csv.gz", "loss.csv", "val.csv", "examples.npz", "meta.json"]:
         if (out / f).exists():
             shutil.copy(out / f, dst / f)
 
