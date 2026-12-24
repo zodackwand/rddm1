@@ -34,7 +34,8 @@ def capno_peaks(signal_csv, ours, fs=300):
     df = pd.read_csv(path)
     if "ecg_peak_x" not in df.columns:
         return None, f"no ecg_peak_x: {list(df.columns)}"
-    v = np.unique(pd.to_numeric(df["ecg_peak_x"], errors="coerce").dropna().to_numpy())
+    # One row: every column is one string of space-separated sample numbers
+    v = np.unique([float(x) for cell in df["ecg_peak_x"].dropna().astype(str) for x in cell.split()])
     best = max(((f1(ours, v * k, 0.05), name, v * k) for k, name in [(1 / fs, "samples"), (1.0, "seconds")]), key=lambda x: x[0])
     if best[0] < 0.8:
         return None, f"ecg_peak_x rejected: F1 vs ours {best[0]:.2f} ({best[1]})"
