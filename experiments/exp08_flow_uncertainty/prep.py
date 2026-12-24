@@ -25,19 +25,20 @@ GRID = 1 / 16           # s, resolution of the valid window starts used in train
 EXPECTED_SIGN = {"PTT-PPG": -1, "CAPNO": 1}
 
 
-def capno_peaks(signal_csv, n_ecg, fs=300):
-    """Reference R-peaks from CapnoBase's labels file. Returns (seconds, column) or (None, columns) if not found."""
+def capno_peaks(signal_csv, ours, fs=300):
+    """Reference R-peaks from CapnoBase's labels file (column ecg_peak_x). The unit (samples at 300 Hz or seconds)
+    is chosen by agreement with our detector, and the labels are accepted only if F1 at 50 ms >= 0.8."""
     path = signal_csv.replace("_signal.csv", "_labels.csv")
     if not os.path.exists(path):
         return None, "no labels file"
     df = pd.read_csv(path)
-    cols = [c for c in df.columns if "ecg" in c.lower() and ("peak" in c.lower() or c.lower().endswith("_x"))
-            and "artif" not in c.lower()]
-    for c in sorted(cols, key=lambda c: ("peak" not in c.lower(), c)):
-        v = pd.to_numeric(df[c], errors="coerce").dropna().to_numpy()
-        if len(v) > 10 and np.all(np.diff(v) > 0) and v.max() < n_ecg + fs:
-            return v / fs, c
-    return None, list(df.columns)
+    if "ecg_peak_x" not in df.columns:
+        return None, f"no ecg_peak_x: {list(df.columns)}"
+    v = np.unique(pd.to_numeric(df["ecg_peak_x"], errors="coerce").dropna().to_numpy())
+    best = max(((f1(ours, v * k, 0.05), name, v * k) for k, name in [(1 / fs, "samples"), (1.0, "seconds")]), key=lambda x: x[0])
+    if best[0] < 0.8:
+        return None, f"ecg_peak_x rejected: F1 vs ours {best[0]:.2f} ({best[1]})"
+    return best[2], f"ecg_peak_x ({best[1]}, F1 vs ours {best[0]:.2f})"
 
 
 def list_raw(root):
@@ -73,26 +74,30 @@ def build(job):
         r_source = "atr"
     else:
         ecg, fs, ppg, _ = load_capno(path)
-        r, r_source = capno_peaks(path, len(ecg))
     ecg_f = bp(np.nan_to_num(ecg), fs, 0.5, 40)
     ours = r_peaks(ecg_f, fs)
+    if dataset == "CAPNO":
+        r, r_source = capno_peaks(path, ours)
     if r is None:
         r, r_source = ours, f"ours (labels: {r_source})"
     ppg_f = bp(np.nan_to_num(ppg), fs, 0.5, 8)
     ecg128 = to_fs(ecg_f, fs).astype(np.float32)
-    best = None
+    # One sensor per dataset, so one polarity per dataset; the record-wise choice is only reported
+    ds_name = dataset if dataset != "SYN" else job[5]
+    cand = {}
     for sign in (1, -1):
         p128 = to_fs(sign * ppg_f, fs)
         up = ppg_upstrokes(p128, FS)
         d, share = delays(r, up)
-        if best is None or share > best["share"]:
-            best = {"sign": sign, "share": share, "delay": d, "ppg": p128.astype(np.float32), "up": up}
+        cand[sign] = {"sign": sign, "share": share, "delay": d, "ppg": p128.astype(np.float32), "up": up}
+    best = cand[EXPECTED_SIGN[ds_name]]
+    best["sign_by_record"] = max(cand, key=lambda k: cand[k]["share"])
     calib = r < CALIB
     d_cal, share_cal = delays(r[calib], best["up"])
     dur = min(len(ecg128), len(best["ppg"])) / FS
     return {"dataset": dataset if dataset != "SYN" else job[5], "subject": subject, "record": record, "dur": dur,
             "ecg": ecg128, "ppg": best["ppg"], "r": r, "up": best["up"], "sign": best["sign"],
-            "matched_share": best["share"], "delay": best["delay"], "delay_calib": d_cal, "matched_calib": share_cal,
+            "matched_share": best["share"], "delay": best["delay"], "sign_by_record": best["sign_by_record"], "delay_calib": d_cal, "matched_calib": share_cal,
             "r_source": r_source, "r_agree_f1_50ms": f1(ours, r, 0.05)}
 
 
@@ -223,17 +228,18 @@ def main():
 
     rep = {"records": [{k: (float(v) if isinstance(v, (np.floating, float)) else v) for k, v in r.items()
                         if k in ("dataset", "subject", "record", "split", "dur", "sign", "matched_share", "delay",
-                                 "delay_calib", "matched_calib", "r_source", "r_agree_f1_50ms")} | {"train_starts": int(len(r["starts"]))}
+                                 "delay_calib", "matched_calib", "r_source", "r_agree_f1_50ms", "sign_by_record")} | {"train_starts": int(len(r["starts"]))}
                        for r in records],
            "pop_delay_s": pop_delay,
            "test_windows": test.groupby(["dataset", "activity"]).size().rename("n").reset_index().to_dict("records"),
            "test_people": sorted(test.subject.unique().tolist()),
            "train_hours": float(sum(r["dur"] for r in records if r["split"] == "train") / 3600)}
-    sign_flags = [r["record"] for r in records if r["dataset"] in EXPECTED_SIGN and r["sign"] != EXPECTED_SIGN[r["dataset"]]]
-    rep["sign_unexpected"] = sign_flags
+    rep["sign_by_record_differs"] = [f'{r["record"]} ({r["split"]}, matched {r["matched_share"]:.2f})' for r in records
+                                     if r["sign_by_record"] != r["sign"]]
     json.dump(rep, open(res / "prep_report.json", "w"), indent=1, default=str)
-    print(json.dumps({k: rep[k] for k in ("pop_delay_s", "test_windows", "train_hours", "sign_unexpected")}, indent=1))
-    print("r_source:", pd.Series([r["r_source"] for r in records]).value_counts().to_dict())
+    print(json.dumps({k: rep[k] for k in ("pop_delay_s", "test_windows", "train_hours", "sign_by_record_differs")}, indent=1))
+    print("r_source:", pd.Series([r["r_source"].split(" (")[0] for r in records]).value_counts().to_dict())
+    print("CAPNO R labels:", [r["r_source"] for r in records if r["dataset"] == "CAPNO"][:5])
 
 
 if __name__ == "__main__":
