@@ -61,6 +61,27 @@ def main():
     per_act = person_table(df, test, ["sd", "label", "activity"])
     per_act.to_csv(res / "summary_by_activity.csv", index=False)
 
+    # Condition for the full grid (PREREG.md): not worse than B2 on F1 and r, paired by person, 95% CI
+    d = df.merge(test[["window", "subject"]], on="window")
+    per = d.groupby(["sd", "label", "seed", "subject"])[["f1_50ms", "pearson"]].mean().groupby(["sd", "label", "subject"]).mean()
+    rng = np.random.default_rng(31)
+    pair_rows = []
+    for (sd, label), g in per.groupby(level=[0, 1]):
+        if label.startswith("B"):
+            continue
+        b2 = per.loc[(sd, "B2")]
+        g = g.droplevel([0, 1])
+        for m in ["f1_50ms", "pearson"]:
+            diff = (g[m] - b2[m].reindex(g.index)).dropna().to_numpy()
+            bs = diff[rng.integers(0, len(diff), (N_BOOT, len(diff)))].mean(1)
+            lo, hi = np.percentile(bs, [2.5, 97.5])
+            pair_rows.append({"sd": sd, "label": label, "metric": m, "minus_B2": diff.mean(), "lo": lo, "hi": hi,
+                              "not_worse": lo > -0.0 or diff.mean() >= 0})
+    pair = pd.DataFrame(pair_rows)
+    pair.to_csv(res / "paired_vs_B2.csv", index=False)
+    print("\n== model minus B2, paired by person (95% CI)")
+    print(pair.round(3).to_string(index=False))
+
     # Stop rule: at SD 0 flow far below regression on F1 -> look for a bug first
     s0 = tab[tab.sd == 0].set_index("label")
     if "reg" in s0.index:
@@ -96,6 +117,24 @@ def main():
         cur = pd.DataFrame(cur).groupby(["sd", "steps"])[["straightness_mean"]].mean().reset_index()
         cur.to_csv(res / "curvature.csv", index=False)
         print("\n== flow path straightness (0 = straight)\n", cur.round(4).to_string(index=False))
+
+    # No-training analysis (eval_extra.py): medoid, spread vs real error per person, train vs test people
+    if (res / "extra/windows.csv.gz").exists():
+        ew = pd.read_csv(res / "extra/windows.csv.gz")
+        t = ew.groupby(["sd", "part", "kind", "subject"])[["f1_50ms", "pearson", "qrs_amp_ratio"]].mean() \
+              .groupby(["sd", "part", "kind"]).mean()
+        print("\n== extra: sample vs medoid vs regression vs B2 (mean over people)")
+        print(t.round(3).to_string())
+        eb = pd.read_csv(res / "extra/beats.csv.gz")
+        pp = eb.groupby(["sd", "part", "gen", "subject"]).agg(spread=("spread_ms", "median"), rms_err=("rms_err_ms", "median"),
+                                                              bias=("bias_ms", "median"), found=("found", "mean")).reset_index()
+        pp["ratio"] = pp.spread / pp.rms_err
+        pp.to_csv(res / "extra/spread_vs_error_by_person.csv", index=False)
+        print("\n== extra: spread of 20 samples vs their real R-time error, per person (median over people)")
+        print(pp.groupby(["sd", "part", "gen"])[["spread", "rms_err", "bias", "ratio", "found"]].median().round(2).to_string())
+    if (res / "toy/toy_results.csv").exists():
+        print("\n== toy: one pulse (ideal height 1, ideal spread = SIGMA)")
+        print(pd.read_csv(res / "toy/toy_results.csv").round(3).to_string(index=False))
 
     # Loss curves and examples
     fig, ax = plt.subplots(1, 3, figsize=(14, 3.5))

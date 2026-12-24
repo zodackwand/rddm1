@@ -8,9 +8,10 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 EXP = Path(__file__).resolve().parent
-sys.path.insert(0, str(EXP.parents[1]))
-sys.path.insert(0, str(EXP.parent / "exp07_baselines_clock"))
+sys.path.append(str(EXP.parents[1]))  # appended: the repo root has its own train.py
+sys.path.append(str(EXP.parent / "exp07_baselines_clock"))
 from exp07 import f1, detect_generated, hr_of  # noqa: E402
+sys.path.insert(0, str(EXP))  # exp07 puts the repo root first; "train" must be this experiment's train.py
 
 FS = 128
 WIN = 4                      # s

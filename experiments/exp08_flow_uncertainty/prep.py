@@ -16,13 +16,13 @@ import pandas as pd
 from common import (CALIB, DELAY_RANGE, EXP, FS, MARGIN, N, RR_RANGE, SHIFT_CLIP, SHIFT_SDS, TEMPLATE, WIN,
                     synth, window_metrics, zs)
 from exp07 import bp, load as load_ptt, ppg_upstrokes, r_peaks, to_fs, f1  # noqa: E402
-from preprocess import load_capno  # noqa: E402
+from preprocess import list_bidmc, load_bidmc, load_capno  # noqa: E402
 
 SEED = 31
 CAPNO_TEST = 9          # of 42 people
 RR_RATIO = 1.6
 GRID = 1 / 16           # s, resolution of the valid window starts used in training
-EXPECTED_SIGN = {"PTT-PPG": -1, "CAPNO": 1}
+EXPECTED_SIGN = {"PTT-PPG": -1, "CAPNO": 1, "BIDMC": 1}
 
 
 def capno_peaks(signal_csv, ours, fs=300):
@@ -50,6 +50,10 @@ def list_raw(root):
     for f in sorted(glob.glob(str(root / "CAPNO/raw/data/csv/*_8min_signal.csv"))):
         s = os.path.basename(f)[:4]
         out.append(("CAPNO", s, s, f))
+    # BIDMC last, so the order and the random shifts of the PTT-PPG / CapnoBase test windows do not change.
+    # Training only (no reference R-peaks: our detector); one ICU monitor for ECG II and PLETH.
+    for s, (h,) in list_bidmc(root):
+        out.append(("BIDMC", s, s, h))
     return out
 
 
@@ -73,6 +77,9 @@ def build(job):
     elif dataset == "PTT-PPG":
         ecg, fs, ppg, _, r, _, _ = load_ptt({"dataset": "PTT-PPG", "record": record, "path": path})
         r_source = "atr"
+    elif dataset == "BIDMC":
+        ecg, fs, ppg, _ = load_bidmc(path)
+        r, r_source = None, "no reference R"
     else:
         ecg, fs, ppg, _ = load_capno(path)
     ecg_f = bp(np.nan_to_num(ecg), fs, 0.5, 40)
