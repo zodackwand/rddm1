@@ -1,6 +1,6 @@
 # Exp 08: train one model at one shift SD and seed, then evaluate it on the fixed test windows (GPU).
 #   python train.py --model fm --sd 60 --seed 0      models: reg (MSE), fm (flow matching), mf (MeanFlow),
-#                                                    mfi (MeanFlow + Isthmus pairs), ae (regression from the true ECG),
+#                                                    mfi (MeanFlow + Isthmus pairs), mfp (MeanFlow, plain MSE), ae (regression from the true ECG),
 #                                                    beat (no ECG: intensity of R-peaks over time, small net; table.py)
 # Protocol v2 (--val): validation people held out, checkpoint chosen by validation loss, records with < 30% matched
 # beats left out of training. Options: --net small (1.4 M), --train-sd (train at another SD than the test SD),
@@ -107,6 +107,8 @@ def loss_fn(model, net, x, c):
     u, dudt = torch.func.jvp(lambda z_, r_, t_: net(z_, c, r_, t_), (z, r, t), (v, torch.zeros_like(r), torch.ones_like(t)))
     target = (v - (t - r)[:, None, None] * dudt).detach()
     d = ((u - target) ** 2).mean(dim=(1, 2))
+    if model == "mfp":  # plain MSE: the adaptive weight favours samples with a small error and shrinks the spread
+        return d.mean(), d.detach().mean()
     return (d / (d.detach() + MF_C)).mean(), d.detach().mean()
 
 
@@ -146,7 +148,7 @@ def spread_job(args):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", required=True, choices=["reg", "fm", "mf", "mfi", "ae", "beat"])
+    ap.add_argument("--model", required=True, choices=["reg", "fm", "mf", "mfi", "mfp", "ae", "beat"])
     ap.add_argument("--sd", type=int, default=0)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--iters", type=int, default=30000)
@@ -284,7 +286,7 @@ def main():
     truth, cond = np.array(truth, np.float32), np.array(cond, np.float32)
     spread_idx = np.concatenate([g.window.to_numpy()[np.linspace(0, len(g) - 1, min(SPREAD_WINDOWS, len(g))).astype(int)]
                                  for _, g in test.groupby("subject")])
-    steps_list = {"reg": [0], "ae": [0], "fm": FM_STEPS, "mf": MF_STEPS, "mfi": MF_STEPS}[a.model]
+    steps_list = {"reg": [0], "ae": [0], "fm": FM_STEPS, "mf": MF_STEPS, "mfi": MF_STEPS, "mfp": MF_STEPS}[a.model]
     g = torch.Generator(device=dev).manual_seed(NOISE_SEED)
     noise_all = torch.randn(len(test), 1, N, generator=g, device=dev)
     noise_spread = torch.randn(len(spread_idx), N_SAMPLES, 1, N, generator=g, device=dev)
@@ -307,7 +309,7 @@ def main():
         for w, (m, err) in zip(test.window, ex.map(metrics_job, zip(ys, truth, refs), chunksize=32)):
             rows.append({"model": a.model + (name[len(f"{a.model}_sd{a.sd}_s{a.seed}"):] if a.val else ""), "steps": steps, "sd": a.sd, "seed": a.seed, "window": int(w), **m})
             timing += [(steps, int(w), e) for e in err]
-        if a.model in ("fm", "mf", "mfi"):
+        if a.model in ("fm", "mf", "mfi", "mfp"):
             samp = []
             for k in range(N_SAMPLES):
                 for i in range(0, len(spread_idx), a.eval_batch):

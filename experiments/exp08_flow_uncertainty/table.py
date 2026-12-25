@@ -20,7 +20,7 @@ from common import EXP, FS, N, PAIR_TOL, WIN, detect_generated, synth, window_me
 
 BUDGETS = [10, 50, 100]                      # network evaluations per window
 N_MEDOID = 10
-STEPS = {"reg": [0], "beat": [0], "fm": [1, 5, 25], "mf": [1], "mfi": [1]}
+STEPS = {"reg": [0], "beat": [0], "fm": [1, 5, 25], "mf": [1], "mfi": [1], "mfp": [1]}
 MIN_RR, SMOOTH = 0.3, 0.03                   # s: beats closer than MIN_RR are one; smoothing only to find the peaks
 IRREGULAR = 1.2                              # max RR / min RR around the window above this: irregular rhythm
 N_BOOT = 2000
@@ -258,8 +258,8 @@ def summary(a):
     for part, sel in {"all": d.window > -1, "irregular rhythm": d.rr_ratio > IRREGULAR, "walk + run": d.activity.isin(["walk", "run"])}.items():
         p = per_person(d[sel], cols, ["sd", "label", "n"])
         for sd in sorted(d.sd.unique()):
-            pairs = [((sd, g, N_MEDOID), (sd, b, N_MEDOID)) for g in ("fm_5", "mf_1", "mfi_1") for b in ("beat", "beat_v")]
-            pairs += [((sd, m, b), (sd, "fm_5", b // 5)) for m in ("mf_1", "mfi_1") for b in BUDGETS]
+            pairs = [((sd, g, N_MEDOID), (sd, b, N_MEDOID)) for g in ("fm_5", "mf_1", "mfi_1", "mfp_1") for b in ("beat", "beat_v")]
+            pairs += [((sd, m, b), (sd, "fm_5", b // 5)) for m in ("mf_1", "mfi_1", "mfp_1") for b in BUDGETS]
             for x, y in pairs:
                 if x in p.index.droplevel("subject") and y in p.index.droplevel("subject"):
                     out += [{"windows": part, "sd": sd, "a": f"{x[1]} n={x[2]}", "minus": f"{y[1]} n={y[2]}", **r}

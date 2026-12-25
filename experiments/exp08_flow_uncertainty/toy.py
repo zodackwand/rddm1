@@ -18,7 +18,7 @@ from train import BATCH, EMA, LR, NETS, WARMUP, generate, loss_fn
 L, W, W_COND, SIGMA = 128, 2.0, 6.0, 6.0   # samples
 P_RANGE = (24, 104)
 EVAL_Q = (44, 84)                          # cues far from the edges: the posterior is N(q, SIGMA) there
-STEPS = {"reg": [0], "fm": [1, 2, 5, 25], "mf": [1, 2], "mfi": [1, 2]}
+STEPS = {"reg": [0], "fm": [1, 2, 5, 25], "mf": [1, 2], "mfi": [1, 2], "mfp": [1, 2]}
 
 
 def pulses(pos, width):

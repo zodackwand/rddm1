@@ -13,6 +13,7 @@
 #   run.sh retime  no training: model beats moved to the true R, and the population beat at the model's times (GPU)
 #   run.sh table [mf|mfi]   one table, 3 seeds, SD 0 / 30 / 60: without an argument regression, flow and the beat-time
 #                  network; with mf or mfi that MeanFlow variant is added (the one that passed the toy, PREREG.md)
+#   run.sh align   does the personal PPG delay help new people: 3 folds over the training people, the test is not used
 #   run.sh toy [models]   MeanFlow toy: one pulse, the answer known; one GPU job per model (default: mf mfi)
 #   run.sh v2      overfitting: validation people + best checkpoint; big vs small net; BIDMC; people curve;
 #                  train at SD 30, test at SD 0 (regression and flow only)
@@ -45,6 +46,14 @@ if [ -z "${SLURM_JOB_ID:-}" ]; then
     done; done
     exec sbatch --job-name=exp08-table $GPU --time=08:00:00 --array=1-$(($(wc -l < $LIST))) $EXP/run.sh tabletask $LIST
   fi
+  if [ "$MODE" = align ]; then
+    LIST=$EXP/logs/tasks_align.txt
+    : > $LIST
+    for f in 0 1 2; do for m in reg fm beat; do for arm in none align; do
+      echo "--model $m --arm $arm --fold $f" >> $LIST
+    done; done; done
+    exec sbatch --job-name=exp08-align $GPU --time=06:00:00 --array=1-$(($(wc -l < $LIST))) $EXP/run.sh aligntask $LIST
+  fi
   LIST=$EXP/logs/tasks_$MODE.txt
   : > $LIST
   case $MODE in
@@ -72,6 +81,7 @@ case $MODE in
             reg_sd0_s0 fm_sd0_s0 mf_sd0_s0 reg_sd60_s0 fm_sd60_s0 mf_sd60_s0 reg_sd0_s0_v2 fm_sd0_s0_v2 ;;
   extra) $PY $EXP/eval_extra.py --work $EXP/work --runs $EXP/runs --out $EXP/results/extra ;;
   toy)   nvidia-smi -L || true; $PY $EXP/toy.py --out $EXP/results/toy --models $2 ;;
+  aligntask) $PY $EXP/align.py run $(sed -n "${SLURM_ARRAY_TASK_ID}p" "$2") --work $EXP/work --runs $EXP/runs --out $EXP/results/align ;;
   tabletask) read -r run args < <(sed -n "${SLURM_ARRAY_TASK_ID}p" "$2")
          $PY $EXP/train.py $args --work $EXP/work --out $EXP/runs --results $EXP/results/runs
          $PY $EXP/table.py eval --run $run --work $EXP/work --runs $EXP/runs --out $EXP/results/table ;;

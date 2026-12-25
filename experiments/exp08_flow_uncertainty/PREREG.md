@@ -57,3 +57,23 @@ Poisson likelihood; the shape is the mean training beat. Two versions: `beat` wi
   all windows, irregular rhythm (max RR / min RR > 1.2 around the window), walk + run. Decided at SD 60.
 - Expected: with one common shift and a regular rhythm the beat network is as good or better.
 - If the generator does not win anywhere, the conclusion is that the beat network is enough for this task.
+
+## Spare MeanFlow variant (added 2026-12-25, after `mf` and `mfi` failed the toy)
+`mfp`: MeanFlow with a plain MSE instead of the adaptive weight 1 / (error + c). Same pass rule as above (1 step), last try.
+- Known before the run: `mf` 1 step height 0.79, spread 4.2; `mfi` 0.62, 3.1.
+- Reason: the weight favours samples with a small error. On a tiny 32-sample version of the toy (MLP, 2 seeds, true spread
+  3.0) one step gave spread 2.4 with the weight and 3.2 without it; the height was 0.86 in both.
+- Forecast: the spread passes, the height is the risk.
+
+## Personal delay, `align` (added 2026-12-25, before the run and before any result of the table was seen)
+- The 16 test people are not used. 3 folds over the training people of PTT-PPG and CapnoBase (seed 7); the median delay and
+  the mean beat of every fold come from its own training people. One training seed per fold, fixed last checkpoint.
+- Models: regression, flow (5 steps, medoid of 10), beat network (point estimate). Arms: PPG as recorded / aligned.
+- Measure: F1 at 50 ms, paired by person, 95% bootstrap CI. r and the energy score are reported.
+- Question 1, does a personal delay help a new person: align/calib minus none/none. Yes if the lower end is > 0.
+- Question 2, is training on aligned data needed: align/calib minus none/calib (same delay, given only at test).
+- Question 3, does a network add anything once the delay is known: model minus template, both align/calib. Yes if the lower
+  end is > 0. If no network does, the mean beat at (PPG upstroke - personal delay) is the method to beat from then on.
+- Reported only: oracle minus calib (what is left), calib1 (one calibration at rest used for walking and running),
+  flow minus beat network.
+- `calib` is optimistic for PTT-PPG: the calibration is in the same activity as the test. `calib1` is the realistic one.
