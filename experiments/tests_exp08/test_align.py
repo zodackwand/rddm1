@@ -59,3 +59,14 @@ def test_plain_mse_meanflow_is_unweighted():
     torch.manual_seed(0); a = loss_fn("mfp", net, x, x)
     torch.manual_seed(0); b = loss_fn("mf", net, x, x)
     assert float(a[0]) == pytest.approx(float(b[1])) and float(b[0]) == pytest.approx(1.0, abs=0.01)
+
+
+def test_implied_delay():
+    import pandas as pd
+    base = {"arm": "none", "delay": "none", "n": 1, "matched_share": 1.0, "dataset": "CAPNO", "pop_delay_ms": 280.0, "f1_50ms": 0.9}
+    true = [200.0, 300.0, 400.0]
+    d = pd.DataFrame([{**base, "model": m, "subject": str(i), "record": str(i), "true_delay_ms": t, "err_ms": e(t)}
+                      for i, t in enumerate(true) for m, e in (("fm", lambda t: 10.0), ("reg", lambda t: t - 280.0))])
+    g, out = align.implied_delay(d)
+    assert out.loc[("fm", "CAPNO"), "mae_net"] == 10 and out.loc[("fm", "CAPNO"), "r"] == pytest.approx(1)
+    assert out.loc[("reg", "CAPNO"), "mae_net"] == pytest.approx(out.loc[("reg", "CAPNO"), "mae_pop"])  # median delay = no knowledge

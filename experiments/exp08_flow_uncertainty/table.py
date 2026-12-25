@@ -103,7 +103,8 @@ def score(job):
     for n in ns:
         med = int(np.argmin(D[:n, :n].sum(1)))
         m, err = window_metrics(S[med], truth, ref)
-        rows.append({"n": n, **m, "abs_err_ms": float(np.mean(np.abs(err))) if err else np.nan, "es": energy_score(S[:n], truth),
+        rows.append({"n": n, **m, "abs_err_ms": float(np.mean(np.abs(err))) if err else np.nan,
+                     "err_ms": float(np.median(err)) if err else np.nan, "es": energy_score(S[:n], truth),
                      **(calibration_sums(dets[:n], ref) if n > 1 else {})})
     return rows
 
@@ -113,6 +114,7 @@ def beat_job(job):
     lam = lam.astype(float)
     m, err = window_metrics(synth(beat_point(lam), tpl), truth, ref)
     m["abs_err_ms"] = float(np.mean(np.abs(err))) if err else np.nan
+    m["err_ms"] = float(np.median(err)) if err else np.nan
     n = max(BUDGETS)
     S = np.array([synth(b, tpl) for b in beat_samples(lam, n, np.random.default_rng(seed))])
     rows = score((S, truth, ref, sorted({N_MEDOID, *BUDGETS})))

@@ -77,3 +77,8 @@ Poisson likelihood; the shape is the mean training beat. Two versions: `beat` wi
 - Reported only: oracle minus calib (what is left), calib1 (one calibration at rest used for walking and running),
   flow minus beat network.
 - `calib` is optimistic for PTT-PPG: the calibration is in the same activity as the test. `calib1` is the realistic one.
+- Question 4 (added 2026-12-25 after a look at the pilot, before the run): does a network read the delay of a new person from
+  the PPG alone? Seen in the pilot: on the 9 CapnoBase test people the median delay gives F1 0.21 at 50 ms, the networks far more.
+  Arm none, nothing given: F1 at 50 ms of the network minus the template at the median delay, paired by person, CapnoBase and
+  PTT-PPG apart. Yes for a dataset if the lower end is > 0. The implied delay (true - error) is descriptive only: beats are
+  paired within 150 ms, and that alone gives an untrained network an error of 23-34 ms.

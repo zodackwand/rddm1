@@ -89,7 +89,8 @@ def new_windows(recs):
 def point_job(args):
     y, truth, ref = args
     m, err = window_metrics(y, truth, ref)
-    return {"n": 1, **m, "abs_err_ms": float(np.mean(np.abs(err))) if err else np.nan, "es": m["rmse"]}
+    return {"n": 1, **m, "abs_err_ms": float(np.mean(np.abs(err))) if err else np.nan,
+            "err_ms": float(np.median(err)) if err else np.nan, "es": m["rmse"]}
 
 
 def fit(model, recs, iters, dev, name):
@@ -171,12 +172,28 @@ def run(a):
             for label, it in out_rows:
                 for w, d, rs in zip(win.itertuples(), used, it):
                     rows += [{"model": label, "arm": a.arm, "delay": how, "fold": a.fold, "seed": 0, "subject": w.subject, "dataset": w.dataset,
-                              "activity": w.activity, "record": w.record, "t0": w.t0, "delay_ms": d, **r} for r in rs if r["n"] in (1, N_MEDOID)]
+                              "activity": w.activity, "record": w.record, "t0": w.t0, "delay_ms": d, "true_delay_ms": 1000 * new[w.rec]["delay"], "pop_delay_ms": 1000 * pop[w.dataset],
+                              "matched_share": new[w.rec]["matched_share"], **r} for r in rs if r["n"] in (1, N_MEDOID)]
             print(f"{name} {how}: scored", flush=True)
     pd.DataFrame(rows).to_csv(out / f"windows_{name}.csv.gz", index=False)
     pd.DataFrame(log).to_csv(out / f"loss_{name}.csv", index=False)
     json.dump({"name": name, "iters": a.iters, "train_s": train_s, "device": dev, "pop_delay_s": pop, "new_people": sorted({r["subject"] for r in new}),
                "windows": len(win), "limit": a.limit}, open(out / f"meta_{name}.json", "w"), indent=1)
+
+
+def implied_delay(d):
+    """Does the network read the delay of a new person from the PPG? Arm none, nothing given: a beat drawn err_ms after
+    the true R means an implied delay of (true - err). Per record, beats within 150 ms of a true R only, which alone
+    keeps the error small (an untrained network gets 23-34 ms): descriptive only, the decision is F1 at 50 ms."""
+    q = d[(d.arm == "none") & (d.delay == "none") & (d.n == 1) & (d.matched_share >= 0.8)]
+    g = q.groupby(["model", "dataset", "subject", "record"]).agg(true=("true_delay_ms", "first"), pop=("pop_delay_ms", "first"),
+                                                                 err=("err_ms", "median"), f1=("f1_50ms", "mean")).reset_index()
+    g["implied"] = g.true - g.err
+    g["pop_err"], g["net_err"] = (g.true - g["pop"]).abs(), g.err.abs()
+    out = g.groupby(["model", "dataset"]).apply(lambda x: pd.Series({
+        "records": len(x), "r": x.true.corr(x.implied), "mae_net": x.net_err.mean(), "mae_pop": x.pop_err.mean(),
+        "f1_50": x.f1.mean()}), include_groups=False)
+    return g, out
 
 
 def summary(a):
@@ -199,19 +216,30 @@ def summary(a):
         print(f"\n== F1 at 50 ms / r by {part}")
         q = per_person(d, cols, [part] + keys).groupby([part] + keys)[["f1_50ms", "pearson"]].mean().unstack(part)
         print(q.round(3).to_string())
+    g, imp = implied_delay(d)
+    g.to_csv(res / "implied_delay.csv", index=False)
+    print("\n== delay of a new person implied by the network's beats, nothing given (ms)"); print(imp.round(2).to_string())
     main_n, out = {"fm": N_MEDOID, "beat": 1, "reg": 1}, []
     pairs = []
     for m, n in main_n.items():
         al, no = (lambda h: (m, "align", h, n)), (lambda h: (m, "none", h, n))
         pairs += [("1 personal delay helps", al("calib"), no("none")), ("1 one calibration at rest", al("calib1"), no("none")),
                   ("2 aligned training needed", al("calib"), no("calib")), ("3 network vs template", al("calib"), ("template", "align", "calib", 1)),
-                  ("4 left to the true delay", al("oracle"), al("calib")), ("pop delay only", al("pop"), no("none"))]
+                  ("left to the true delay", al("oracle"), al("calib")), ("pop delay only", al("pop"), no("none"))]
     pairs += [("5 generator vs beat network", ("fm", "align", "calib", N_MEDOID), ("beat", "align", "calib", N_MEDOID))]
     have = set(per.index.droplevel("subject"))
     for q, x, y in pairs:
         if x in have and y in have:
             out += [{"question": q, "a": "/".join(map(str, x)), "minus": "/".join(map(str, y)), **r}
                     for r in paired(per, x, y, ["f1_50ms", "pearson", "es"] if x[3] == y[3] else ["f1_50ms", "pearson"])]
+    by_ds = per_person(d, cols, ["dataset"] + keys)
+    for ds in sorted(d.dataset.unique()):  # question 4: F1 needs no pairing of beats within 150 ms, unlike implied_delay
+        p, y = by_ds.loc[ds], ("template", "align", "pop", 1)
+        for m, n in main_n.items():
+            x = (m, "none", "none", n)
+            if x in set(p.index.droplevel("subject")) and y in set(p.index.droplevel("subject")):
+                out += [{"question": f"4 reads the delay, {ds}", "a": "/".join(map(str, x)), "minus": "/".join(map(str, y)), **r}
+                        for r in paired(p, x, y, ["f1_50ms"])]
     out = pd.DataFrame(out)
     out.to_csv(res / "paired.csv", index=False)
     print("\n== paired by person, 95% CI (f1, r: higher is better; es: lower is better)"); print(out.round(3).to_string(index=False))
