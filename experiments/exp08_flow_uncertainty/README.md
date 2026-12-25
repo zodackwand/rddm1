@@ -27,6 +27,8 @@ Metrics:
 bash experiments/exp08_flow_uncertainty/run.sh prep    # CPU
 bash experiments/exp08_flow_uncertainty/run.sh pilot   # SD 0 and 60, seed 0
 bash experiments/exp08_flow_uncertainty/run.sh grid    # SD 0/30/60/120 x seeds 0-2, done runs skipped
+bash experiments/exp08_flow_uncertainty/run.sh table      # one table: reg, flow, beat-time network; SD 0/30/60 x 3 seeds
+bash experiments/exp08_flow_uncertainty/run.sh table mf   # later: adds MeanFlow (or mfi) once it passed the toy
 bash experiments/exp08_flow_uncertainty/run.sh ae
 python experiments/exp08_flow_uncertainty/summarize.py --results <local copy of results/>
 ```

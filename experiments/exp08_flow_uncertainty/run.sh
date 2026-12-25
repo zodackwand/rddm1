@@ -11,6 +11,8 @@
 #   run.sh ae      autoencoder: the same net from the true ECG (done)
 #   run.sh extra   no training: medoid of 20 samples, spread vs error per person, train and test people (GPU)
 #   run.sh retime  no training: model beats moved to the true R, and the population beat at the model's times (GPU)
+#   run.sh table [mf|mfi]   one table, 3 seeds, SD 0 / 30 / 60: without an argument regression, flow and the beat-time
+#                  network; with mf or mfi that MeanFlow variant is added (the one that passed the toy, PREREG.md)
 #   run.sh toy [models]   MeanFlow toy: one pulse, the answer known; one GPU job per model (default: mf mfi)
 #   run.sh v2      overfitting: validation people + best checkpoint; big vs small net; BIDMC; people curve;
 #                  train at SD 30, test at SD 0 (regression and flow only)
@@ -30,6 +32,19 @@ if [ -z "${SLURM_JOB_ID:-}" ]; then
     retime) exec sbatch --job-name=exp08-retime $GPU --time=03:00:00 $EXP/run.sh retime ;;
     toy)   for m in ${2:-mf mfi}; do sbatch --job-name=exp08-toy-$m $GPU --time=08:00:00 $EXP/run.sh toy $m; done; exit 0 ;;
   esac
+  if [ "$MODE" = table ]; then  # one array: train what is missing, then score that run (table.py eval)
+    LIST=$EXP/logs/tasks_table_${2:-base}.txt
+    : > $LIST
+    for s in 0 1 2; do for sd in 0 30 60; do
+      if [ -n "${2:-}" ]; then
+        echo "$2_sd${sd}_s$s --model $2 --sd $sd --seed $s" >> $LIST
+      else
+        for m in reg fm beat; do echo "${m}_sd${sd}_s$s --model $m --sd $sd --seed $s" >> $LIST; done
+        echo "beat_sd${sd}_s${s}_v2_small --model beat --sd $sd --seed $s --val" >> $LIST
+      fi
+    done; done
+    exec sbatch --job-name=exp08-table $GPU --time=08:00:00 --array=1-$(($(wc -l < $LIST))) $EXP/run.sh tabletask $LIST
+  fi
   LIST=$EXP/logs/tasks_$MODE.txt
   : > $LIST
   case $MODE in
@@ -57,5 +72,8 @@ case $MODE in
             reg_sd0_s0 fm_sd0_s0 mf_sd0_s0 reg_sd60_s0 fm_sd60_s0 mf_sd60_s0 reg_sd0_s0_v2 fm_sd0_s0_v2 ;;
   extra) $PY $EXP/eval_extra.py --work $EXP/work --runs $EXP/runs --out $EXP/results/extra ;;
   toy)   nvidia-smi -L || true; $PY $EXP/toy.py --out $EXP/results/toy --models $2 ;;
+  tabletask) read -r run args < <(sed -n "${SLURM_ARRAY_TASK_ID}p" "$2")
+         $PY $EXP/train.py $args --work $EXP/work --out $EXP/runs --results $EXP/results/runs
+         $PY $EXP/table.py eval --run $run --work $EXP/work --runs $EXP/runs --out $EXP/results/table ;;
   task)  $PY $EXP/train.py $(sed -n "${SLURM_ARRAY_TASK_ID}p" "$2") --work $EXP/work --out $EXP/runs --results $EXP/results/runs ;;
 esac

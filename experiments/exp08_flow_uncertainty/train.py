@@ -1,6 +1,7 @@
 # Exp 08: train one model at one shift SD and seed, then evaluate it on the fixed test windows (GPU).
 #   python train.py --model fm --sd 60 --seed 0      models: reg (MSE), fm (flow matching), mf (MeanFlow),
-#                                                    mfi (MeanFlow + Isthmus pairs), ae (regression from the true ECG)
+#                                                    mfi (MeanFlow + Isthmus pairs), ae (regression from the true ECG),
+#                                                    beat (no ECG: intensity of R-peaks over time, small net; table.py)
 # Protocol v2 (--val): validation people held out, checkpoint chosen by validation loss, records with < 30% matched
 # beats left out of training. Options: --net small (1.4 M), --train-sd (train at another SD than the test SD),
 # --people-frac (nested subsets of training people), --datasets (add BIDMC to training).
@@ -43,7 +44,8 @@ class Sampler:
         self.w /= self.w.sum()
         self.sd, self.rng = sd_ms / 1000, rng
 
-    def batch(self, n):
+    def batch(self, n, r_map=False):
+        """(ECG, PPG); with r_map the first is instead the number of R-peaks at every sample (target of `beat`)."""
         idx = self.rng.choice(len(self.recs), size=n, p=self.w)
         ecg, ppg, cond_ecg = np.empty((n, N), np.float32), np.empty((n, N), np.float32), None
         for b, i in enumerate(idx):
@@ -51,7 +53,11 @@ class Sampler:
             t0 = rec["starts"][self.rng.integers(len(rec["starts"]))]
             k = int(round(np.clip(self.rng.standard_normal(), -SHIFT_CLIP, SHIFT_CLIP) * self.sd * FS))
             i0 = int(round(t0 * FS))
-            ecg[b] = zs(rec["ecg"][i0:i0 + N].astype(np.float64))
+            if r_map:
+                j = np.round(rec["r"] * FS).astype(int) - i0
+                ecg[b] = np.bincount(j[(j >= 0) & (j < N)], minlength=N)
+            else:
+                ecg[b] = zs(rec["ecg"][i0:i0 + N].astype(np.float64))
             ppg[b] = zs(rec["ppg"][i0 + k:i0 + k + N].astype(np.float64))
         return torch.from_numpy(ecg)[:, None], torch.from_numpy(ppg)[:, None]
 
@@ -60,11 +66,26 @@ def logit_normal(n, dev, g=None):
     return torch.sigmoid(T_MU + T_SIGMA * torch.randn(n, device=dev, generator=g))
 
 
+def log_intensity(net, c):
+    """log of the expected number of R-peaks at every sample, (B, 1, N)."""
+    z0 = torch.zeros(len(c), device=c.device)
+    return (net(torch.zeros_like(c), c, z0, z0) - 4).clamp(-14, 3)  # -4: about 5 beats per 512 samples at the start
+
+
+def beat_nll(net, r_map, c):
+    """Poisson point process: a proper score, so the width of the intensity learns the spread of the beat time."""
+    l = log_intensity(net, c)
+    return (l.exp() - r_map * l).sum(dim=(1, 2))
+
+
 def loss_fn(model, net, x, c):
     n, dev = len(x), x.device
     if model in ("reg", "ae"):
         z0 = torch.zeros(n, device=dev)
         l = ((net(torch.zeros_like(x), c, z0, z0) - x) ** 2).mean()
+        return l, l.detach()
+    if model == "beat":
+        l = beat_nll(net, x, c).mean()
         return l, l.detach()
     e = torch.randn_like(x)
     if model == "fm":
@@ -125,7 +146,7 @@ def spread_job(args):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--model", required=True, choices=["reg", "fm", "mf", "mfi", "ae"])
+    ap.add_argument("--model", required=True, choices=["reg", "fm", "mf", "mfi", "ae", "beat"])
     ap.add_argument("--sd", type=int, default=0)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--iters", type=int, default=30000)
@@ -140,6 +161,8 @@ def main():
     ap.add_argument("--people-frac", type=float, default=1.0)
     ap.add_argument("--datasets", default="PTT-PPG,CAPNO", help="training datasets; test is always PTT-PPG + CAPNO")
     a = ap.parse_args()
+    if a.model == "beat":
+        a.net = "small"
     train_sd = a.sd if a.train_sd is None else a.train_sd
     name = f"{a.model}_sd{a.sd}_s{a.seed}"
     if a.val:
@@ -179,7 +202,7 @@ def main():
     if a.val:  # fixed validation windows, shifts at the training SD, fixed noise and times
         vrng = np.random.default_rng(99)
         vs = Sampler([r for r in records if r["subject"] in val_subjects], train_sd, vrng)
-        ve, vp = vs.batch(VAL_WINDOWS)
+        ve, vp = vs.batch(VAL_WINDOWS, r_map=a.model == "beat")
         gv = torch.Generator().manual_seed(99)
         val_batches = (ve, vp, torch.randn(ve.shape, generator=gv), torch.rand(VAL_WINDOWS, generator=gv) * 0.98 + 0.01)
 
@@ -192,6 +215,8 @@ def main():
                 if a.model in ("reg", "ae"):
                     z0 = torch.zeros(len(x), device=dev)
                     tot += float(((m(torch.zeros_like(x), c, z0, z0) - x) ** 2).sum())
+                elif a.model == "beat":
+                    tot += float(beat_nll(m, x, c).sum())
                 else:  # instantaneous velocity (r = t) at fixed times and noise: the same for fm, mf, mfi
                     e, t = vn[i:i + 500].to(dev), vt[i:i + 500].to(dev)
                     z = (1 - t)[:, None, None] * x + t[:, None, None] * e
@@ -207,7 +232,7 @@ def main():
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: min(1, (s + 1) / WARMUP) * (0.1 + 0.9 * 0.5 * (1 + math.cos(math.pi * s / a.iters))))
     log, vlog, best, t_start = [], [], (np.inf, -1), time.time()
     for it in range(a.iters):
-        ecg, ppg = sampler.batch(BATCH)
+        ecg, ppg = sampler.batch(BATCH, r_map=a.model == "beat")
         x, c = ecg.to(dev), (ecg if a.model == "ae" else ppg).to(dev)
         loss, raw = loss_fn(a.model, net, x, c)
         opt.zero_grad(set_to_none=True)
@@ -234,6 +259,20 @@ def main():
         pd.DataFrame(vlog).to_csv(out / "val.csv", index=False)
         ema.load_state_dict(torch.load(out / "ema.pt", map_location=dev))
     train_s = time.time() - t_start
+
+    if a.model == "beat":  # no ECG to score here: table.py turns the intensity into beats
+        meta = {"name": name, "model": a.model, "variant": name[len(f"{a.model}_sd{a.sd}_s{a.seed}"):], "train_sd": train_sd, "net": a.net,
+                "datasets": datasets, "train_people": n_people, "val_people": sorted(val_subjects), "best_iter": best[1],
+                "sd": a.sd, "seed": a.seed, "iters": a.iters, "params": sum(p.numel() for p in net.parameters()),
+                "train_s": train_s, "eval_s": 0.0, "final_loss": float(np.mean([l["loss"] for l in log[-5:]])), "device": dev}
+        dst = Path(a.results) / name
+        dst.mkdir(parents=True, exist_ok=True)
+        for f in ("loss.csv", "val.csv"):
+            if (out / f).exists():
+                (dst / f).write_bytes((out / f).read_bytes())
+        for d in (out, dst):
+            json.dump(meta, open(d / "meta.json", "w"), indent=1)
+        return
 
     # ---------------------------------------------------------------- evaluation on the fixed test windows
     from prep import window  # noqa: E402

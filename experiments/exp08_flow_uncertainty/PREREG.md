@@ -26,12 +26,15 @@ Non-inferiority to B2 with margin δ = 0.05, on both F1 at 50 ms and r, at SD 0 
 
 ### Toy: passed if one MeanFlow step gives both
 - mean pulse height ≥ 0.9 (ideal 1);
-- spread of the position within a cue from 5 to 7 samples (ideal 6).
-Checked for `mf` and `mfi` (Isthmus) separately. Only a variant that passes goes to ECG.
+- spread of the position within 10% of the true one: 5.4 to 6.6. Unit: samples of the toy signal (length 128), SD of the
+  pulse position over the samples of one cue; the true SD is 6. (Tightened on 2026-12-25 from 5 to 7.)
+Order: `mf`, then `mfi` (Isthmus), then one spare variant. The first that passes goes to ECG. If none passes, stop and
+use flow with 5 steps.
 
 ### ECG: MeanFlow against flow at the same sampling budget
 - Shift SD 60 ms, 3 training seeds per model, the usual test windows and people.
-- Budget: 20 network evaluations per window. MeanFlow: 20 samples of 1 step. Flow: 4 samples of 5 steps.
+- Budgets: 10, 50 and 100 network evaluations per window (changed on 2026-12-25 from one budget of 20, before any run).
+  The decision is made at 50: MeanFlow 50 samples of 1 step, flow 10 samples of 5 steps. 10 and 100 are reported.
 - Measure 1, timing: F1 at 50 ms of the medoid.
 - Measure 2, honesty: calibration ratio per person C = sqrt(mean[s² (1 + 1/n)] / mean[(m − t)²]), where over the n samples
   of a beat m and s² are the mean and the unbiased variance of the R time, and t is the true R time. Ideal C = 1,
@@ -40,3 +43,17 @@ Checked for `mf` and `mfi` (Isthmus) separately. Only a variant that passes goes
   excludes 0) and the other is not worse by more than 0.05 (F1) or 0.1 (|log2 C|), judged by the CI end.
 - The share of true beats found by the samples is reported next to C: C only covers beats within 150 ms.
 - The pilot results on these test people (one seed, SD 0 and 60) had been seen when this was written.
+
+## Is a generator needed at all? (added 2026-12-25, before any run of the beat-time network)
+Baseline `beat`: a small network predicts the intensity of R-peaks over time (when, how sure, is there a beat at all),
+Poisson likelihood; the shape is the mean training beat. Two versions: `beat` with the same protocol as the generators,
+`beat_v` with the best checkpoint on validation people. The stronger one per comparison is the one to beat.
+- Table: regression, flow 1 / 5 / 25 steps, MeanFlow 1 step, beat, beat_v; SD 0, 30, 60; 3 seeds; one sample and the
+  medoid of 10. Wall time (one window, batch of n samples) is reported next to the number of evaluations.
+- Measures: F1 at 50 ms of the medoid, |log2 C| as above, and the energy score of 10 samples (time, shape and missing
+  beats together; the only one that can reward a correct joint distribution).
+- The generator (flow 5 steps, or MeanFlow if it passed) is justified if its energy score with 10 samples is lower than
+  that of both beat versions with 10 samples (95% CI of the paired difference per person below 0) on at least one of:
+  all windows, irregular rhythm (max RR / min RR > 1.2 around the window), walk + run. Decided at SD 60.
+- Expected: with one common shift and a regular rhythm the beat network is as good or better.
+- If the generator does not win anywhere, the conclusion is that the beat network is enough for this task.
