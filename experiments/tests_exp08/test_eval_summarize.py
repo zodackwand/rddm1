@@ -142,7 +142,7 @@ class TestSummarize:
         assert r.minus_B2 == pytest.approx(diffs.mean(), abs=1e-9)
         assert r.lo > 0 and r.hi > r.lo and r.lo < diffs.mean() < r.hi
         assert r.hi - r.lo < 0.03                    # paired: the person effects (spread ~0.2) cancel
-        assert bool(r.mean_ge_0) and bool(r.ci_above_0)
+        assert bool(r.mean_ge_0) and bool(r.superior)
         s = summ.set_index("label")
         assert s.loc["B2", "f1_50ms"] == pytest.approx(b2.mean())
         assert s.loc["reg", "f1_50ms"] == pytest.approx((b2 + diffs).mean())

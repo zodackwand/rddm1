@@ -1,10 +1,13 @@
 # Exp 08: written down before the runs (2026-12-24)
 
-## Condition for the full grid
-Regression and flow (one sample, 25 steps) are not worse than B2 on F1 at 50 ms and on r.
-- Test: the same windows and people, paired difference per person, 95% bootstrap CI.
-- "Not worse" means the mean difference is ≥ 0, or the lower end of the CI is above 0.
-- Checked on the v2 runs (validation people, best checkpoint).
+## Condition for the full grid (revised 2026-12-25, before the v2 results were opened)
+Non-inferiority to B2 with margin δ = 0.05, on both F1 at 50 ms and r, at SD 0 and at SD 60.
+- Test: paired difference model − B2 per test person, 95% bootstrap CI over people. Passed if the lower end of the CI is > −0.05.
+- Models: regression and flow (one sample, 25 steps).
+- Configuration (net size, BIDMC or not) is chosen on the validation people (lowest validation loss), never on the test people.
+- Superiority (lower end of the CI > 0) is reported separately; it is not part of the condition.
+- Why revised: the first wording ("mean ≥ 0 or lower end > 0") reduces to the sign of the mean (found by the unit tests).
+  The pilot numbers were already seen when this was written; the v2 numbers were not.
 
 ## Forecast: F1 at 50 ms as a share of F1 at SD 0
 | | SD 30 | SD 120 |

@@ -77,7 +77,7 @@ def main():
             lo, hi = np.percentile(bs, [2.5, 97.5])
             # As written in PREREG.md this reduces to mean >= 0 (lo > 0 implies it); both columns kept until a margin is set
             pair_rows.append({"sd": sd, "label": label, "metric": m, "minus_B2": diff.mean(), "lo": lo, "hi": hi,
-                              "mean_ge_0": diff.mean() >= 0, "ci_above_0": lo > 0})
+                              "mean_ge_0": diff.mean() >= 0, "superior": lo > 0, "non_inferior_0.05": lo > -0.05})
     pair = pd.DataFrame(pair_rows)
     pair.to_csv(res / "paired_vs_B2.csv", index=False)
     print("\n== model minus B2, paired by person (95% CI)")
