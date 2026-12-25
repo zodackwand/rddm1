@@ -96,7 +96,7 @@ def main():
     for f in glob.glob(str(res / "runs/*/spread.csv.gz")):
         meta = json.load(open(Path(f).parent / "meta.json"))
         d = pd.read_csv(f)
-        d["model"], d["sd"], d["seed"] = meta["model"], meta["sd"], meta["seed"]
+        d["model"], d["sd"], d["seed"] = meta["model"] + meta.get("variant", ""), meta["sd"], meta["seed"]
         sp.append(d)
     if sp:
         sp = pd.concat(sp)
@@ -133,9 +133,10 @@ def main():
         pp.to_csv(res / "extra/spread_vs_error_by_person.csv", index=False)
         print("\n== extra: spread of 20 samples vs their real R-time error, per person (median over people)")
         print(pp.groupby(["sd", "part", "gen"])[["spread", "rms_err", "bias", "ratio", "found"]].median().round(2).to_string())
-    if (res / "toy/toy_results.csv").exists():
+    toy = sorted(glob.glob(str(res / "toy/toy_results_*.csv")))
+    if toy:
         print("\n== toy: one pulse (ideal height 1, ideal spread = SIGMA)")
-        print(pd.read_csv(res / "toy/toy_results.csv").round(3).to_string(index=False))
+        print(pd.concat([pd.read_csv(f) for f in toy]).drop_duplicates(["model", "steps"]).round(3).to_string(index=False))
 
     # Loss curves and examples
     fig, ax = plt.subplots(1, 3, figsize=(14, 3.5))

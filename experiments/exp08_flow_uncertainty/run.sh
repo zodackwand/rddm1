@@ -10,7 +10,7 @@
 #   run.sh pilot   reg / fm / mf at SD 0 and 60 ms, seed 0, no validation (done)
 #   run.sh ae      autoencoder: the same net from the true ECG (done)
 #   run.sh extra   no training: medoid of 20 samples, spread vs error per person, train and test people (GPU)
-#   run.sh toy     MeanFlow toy: one pulse, the answer known; reg, fm, mf, mfi (GPU)
+#   run.sh toy [models]   MeanFlow toy: one pulse, the answer known; one GPU job per model (default: mf mfi)
 #   run.sh v2      overfitting: validation people + best checkpoint; big vs small net; BIDMC; people curve;
 #                  train at SD 30, test at SD 0 (regression and flow only)
 #   run.sh grid    full grid; only after the condition in PREREG.md holds
@@ -26,7 +26,7 @@ if [ -z "${SLURM_JOB_ID:-}" ]; then
   case $MODE in
     prep)  exec sbatch --job-name=exp08-prep --partition=compute --cpus-per-task=32 --time=02:00:00 $EXP/run.sh prep ;;
     extra) exec sbatch --job-name=exp08-extra $GPU --time=04:00:00 $EXP/run.sh extra ;;
-    toy)   exec sbatch --job-name=exp08-toy $GPU --time=06:00:00 $EXP/run.sh toy ;;
+    toy)   for m in ${2:-mf mfi}; do sbatch --job-name=exp08-toy-$m $GPU --time=08:00:00 $EXP/run.sh toy $m; done; exit 0 ;;
   esac
   LIST=$EXP/logs/tasks_$MODE.txt
   : > $LIST
@@ -52,6 +52,6 @@ export OMP_NUM_THREADS=4 OPENBLAS_NUM_THREADS=4
 case $MODE in
   prep)  OMP_NUM_THREADS=1 $PY $EXP/prep.py --root datasets --out $EXP/work --results $EXP/results ;;
   extra) $PY $EXP/eval_extra.py --work $EXP/work --runs $EXP/runs --out $EXP/results/extra ;;
-  toy)   $PY $EXP/toy.py --out $EXP/results/toy ;;
+  toy)   nvidia-smi -L || true; $PY $EXP/toy.py --out $EXP/results/toy --models $2 ;;
   task)  $PY $EXP/train.py $(sed -n "${SLURM_ARRAY_TASK_ID}p" "$2") --work $EXP/work --out $EXP/runs --results $EXP/results/runs ;;
 esac

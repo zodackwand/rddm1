@@ -52,6 +52,7 @@ def main():
     a = ap.parse_args()
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     dev = "cuda" if torch.cuda.is_available() else "cpu"
+    print(f"device {dev}, torch {torch.__version__}, cuda {torch.version.cuda}, threads {torch.get_num_threads()}", flush=True)
     rows = []
     for model in a.models:
         torch.manual_seed(a.seed)
@@ -96,7 +97,8 @@ def main():
             np.savez_compressed(out / f"examples_{model}.npz", cue=c[:4, 0].cpu().numpy(), q=q[:4].cpu().numpy(),
                                 **{f"steps{st}": generate(model, ema, c[:4], st, noise[:4, :4].reshape(4, 1, L) if False else noise[0, :4])[0][:, 0].cpu().numpy()
                                    for st in STEPS[model]})
-    pd.DataFrame(rows).to_csv(out / "toy_results.csv", index=False)
+        pd.DataFrame([r for r in rows if r["model"] == model]).to_csv(out / f"toy_results_{model}.csv", index=False)
+    pd.DataFrame(rows).to_csv(out / f"toy_results_{'_'.join(a.models)}.csv", index=False)
 
 
 if __name__ == "__main__":
