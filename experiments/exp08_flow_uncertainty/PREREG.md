@@ -21,3 +21,22 @@ Non-inferiority to B2 with margin δ = 0.05, on both F1 at 50 ms and r, at SD 0 
 - Isthmus: 5% of pairs with r = 0, t ~ U(0, 1). This is the data edge in our convention (t = 1 is noise), mapped from the paper's convention (t = 1 is data).
 - Medoid: the sample closest to the others by its R times. The truth is not used.
 - The toy counts as passed if MeanFlow at 1 step gives pulse height ≈ 1 (≥ 0.9). Only then do we go back to ECG.
+
+## MeanFlow (added 2026-12-25, before any MeanFlow toy result; the toy results of regression and flow were known)
+
+### Toy: passed if one MeanFlow step gives both
+- mean pulse height ≥ 0.9 (ideal 1);
+- spread of the position within a cue from 5 to 7 samples (ideal 6).
+Checked for `mf` and `mfi` (Isthmus) separately. Only a variant that passes goes to ECG.
+
+### ECG: MeanFlow against flow at the same sampling budget
+- Shift SD 60 ms, 3 training seeds per model, the usual test windows and people.
+- Budget: 20 network evaluations per window. MeanFlow: 20 samples of 1 step. Flow: 4 samples of 5 steps.
+- Measure 1, timing: F1 at 50 ms of the medoid.
+- Measure 2, honesty: calibration ratio per person C = sqrt(mean[s² (1 + 1/n)] / mean[(m − t)²]), where over the n samples
+  of a beat m and s² are the mean and the unbiased variance of the R time, and t is the true R time. Ideal C = 1,
+  C < 1 is overconfident. The error is |log2 C|. The factor (1 + 1/n) makes 4 and 20 samples comparable.
+- MeanFlow wins if one measure is better (95% bootstrap CI of the paired difference per person, seeds averaged,
+  excludes 0) and the other is not worse by more than 0.05 (F1) or 0.1 (|log2 C|), judged by the CI end.
+- The share of true beats found by the samples is reported next to C: C only covers beats within 150 ms.
+- The pilot results on these test people (one seed, SD 0 and 60) had been seen when this was written.
