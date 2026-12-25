@@ -82,3 +82,6 @@ Poisson likelihood; the shape is the mean training beat. Two versions: `beat` wi
   Arm none, nothing given: F1 at 50 ms of the network minus the template at the median delay, paired by person, CapnoBase and
   PTT-PPG apart. Yes for a dataset if the lower end is > 0. The implied delay (true - error) is descriptive only: beats are
   paired within 150 ms, and that alone gives an untrained network an error of 23-34 ms.
+- Role of the calibration (stated 2026-12-25, before the run): in our task a new person has only a PPG. `calib`, `calib1` and
+  `oracle` use this person's ECG, so they are analysis (how much the delay is worth), never a method. A method may use only
+  `none` or `pop`. Question 3 therefore compares a network with an ECG-informed template and sets a ceiling, not a rival.
