@@ -19,7 +19,11 @@ if [ -z "${SLURM_JOB_ID:-}" ]; then
   cd "$(dirname "$0")/../.."
   mkdir -p $X/logs $X/results $X/work
   case $MODE in
-    get)  [ -x $V/.venv/bin/python ] || { uv venv $V/.venv && uv pip install -p $V/.venv numpy scipy pandas vitaldb; }
+    get)  # own small environment, made with the repo's Python: `uv` is not needed, the repo's .venv is not changed
+          if ! $V/.venv/bin/python -c "import vitaldb, pandas, scipy" 2>/dev/null; then
+            $PY -m venv --clear $V/.venv
+            $V/.venv/bin/python -m pip install -q numpy scipy pandas vitaldb
+          fi
           exec $V/.venv/bin/python -I $X/get.py --out $V/data --workers 4 ;;
     prep) exec sbatch --job-name=exp09-prep --partition=compute --cpus-per-task=32 --time=03:00:00 $X/run.sh prep ;;
     fit|test) exec sbatch --job-name=exp09-$MODE --partition=gpu --gres=gpu:quadro_rtx_6000:1 --cpus-per-task=16 --time=04:00:00 $X/run.sh $MODE ;;
