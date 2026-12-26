@@ -31,6 +31,7 @@ bash experiments/exp08_flow_uncertainty/run.sh table      # one table: reg, flow
 bash experiments/exp08_flow_uncertainty/run.sh table mf   # later: adds MeanFlow (or mfi) once it passed the toy
 bash experiments/exp08_flow_uncertainty/run.sh align      # personal delay, cross-validation over training people (align.py)
 bash experiments/exp08_flow_uncertainty/run.sh toy mfp    # last MeanFlow variant: plain MSE
+bash experiments/exp08_flow_uncertainty/run.sh toy2       # 2 steps, 3 fresh seeds; verdicts: python toy2.py --results results/toy2
 bash experiments/exp08_flow_uncertainty/run.sh ae
 python experiments/exp08_flow_uncertainty/summarize.py --results <local copy of results/>
 ```

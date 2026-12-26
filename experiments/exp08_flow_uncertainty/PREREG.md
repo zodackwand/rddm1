@@ -93,3 +93,15 @@ Poisson likelihood; the shape is the mean training beat. Two versions: `beat` wi
   fm_sd0_s0_v2, fm_sd60_s0_v2, fm_sd0_s0_v2_tr30 (one seed, no training). Yes if at SD 0 the energy score of 10 samples of
   fm_v (5 steps) is below that of fm (95% CI of the paired difference per person below 0). fm_v against beat_v is reported.
 - These test people have been used many times: a development result, to be confirmed on fresh people.
+
+## Two steps of MeanFlow on the toy, `toy2` (added 2026-12-26, before the run)
+- Status: `mfp` failed the 1-step rule (height 0.83, spread 5.31), so by the rules above MeanFlow does not go to ECG. This is a new
+  question, asked because of a number seen after that run and agreed with the user; it is not a rescue of the old rule.
+- Seen on seed 0, 2 steps, height / spread: `mfp` 1.05 / 5.92, `mf` 0.91 / 4.67, flow 0.61 / 4.63. Flow with 5 steps 0.95 / 5.40.
+- Runs: `mfp`, `mf`, `fm`, seeds 1, 2, 3 (seed 0 does not count), the same net, 20000 iterations, the same evaluation cues and noise.
+- Passed if `mfp` with 2 steps has height 0.9 to 1.1 and spread 5.4 to 6.6 on every seed, and the flow with 2 steps on none.
+  If the flow passes on any seed there is no gain. Otherwise MeanFlow is closed as a method and the flow with 5 steps stays.
+- Second question, does the plain MSE keep the spread better than the adaptive weight: |spread - 6| at 2 steps smaller for `mfp`
+  than for `mf` on every seed.
+- Reported only: 1 step, and the flow at 5 and 25 steps.
+- If passed: MeanFlow with 2 steps on ECG against the flow with 5 steps and `beat_v`; that rule is written before that run.

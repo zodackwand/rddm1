@@ -49,10 +49,13 @@ def main():
     ap.add_argument("--iters", type=int, default=20000)
     ap.add_argument("--models", nargs="+", default=["reg", "fm", "mf", "mfi"])
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--need-gpu", action="store_true", help="stop at once if the job has no GPU")
     a = ap.parse_args()
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"device {dev}, torch {torch.__version__}, cuda {torch.version.cuda}, threads {torch.get_num_threads()}", flush=True)
+    if a.need_gpu and dev != "cuda":
+        raise SystemExit("no GPU")
     rows = []
     for model in a.models:
         torch.manual_seed(a.seed)

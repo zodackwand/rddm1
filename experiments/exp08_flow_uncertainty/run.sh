@@ -16,6 +16,7 @@
 #   run.sh tablev  the table's scores for early-stopped flows of v2: is overconfidence a matter of training length?
 #   run.sh align   does the personal PPG delay help new people: 3 folds over the training people, the test is not used
 #   run.sh toy [models]   MeanFlow toy: one pulse, the answer known; one GPU job per model (default: mf mfi)
+#   run.sh toy2    2-step MeanFlow on the toy: mfp, mf, fm on 3 fresh seeds (9 GPU jobs, about 3 h each)
 #   run.sh v2      overfitting: validation people + best checkpoint; big vs small net; BIDMC; people curve;
 #                  train at SD 30, test at SD 0 (regression and flow only)
 #   run.sh grid    full grid; only after the condition in PREREG.md holds
@@ -34,6 +35,12 @@ if [ -z "${SLURM_JOB_ID:-}" ]; then
     retime) exec sbatch --job-name=exp08-retime $GPU --time=03:00:00 $EXP/run.sh retime ;;
     toy)   for m in ${2:-mf mfi}; do sbatch --job-name=exp08-toy-$m $GPU --time=08:00:00 $EXP/run.sh toy $m; done; exit 0 ;;
   esac
+  if [ "$MODE" = toy2 ]; then
+    LIST=$EXP/logs/tasks_toy2.txt
+    : > $LIST
+    for s in 1 2 3; do for m in mfp mf fm; do echo "$m $s" >> $LIST; done; done
+    exec sbatch --job-name=exp08-toy2 $GPU --time=06:00:00 --array=1-9 $EXP/run.sh toy2task $LIST
+  fi
   if [ "$MODE" = table ]; then  # one array: train what is missing, then score that run (table.py eval)
     LIST=$EXP/logs/tasks_table_${2:-base}.txt
     : > $LIST
@@ -88,6 +95,10 @@ case $MODE in
             reg_sd0_s0 fm_sd0_s0 mf_sd0_s0 reg_sd60_s0 fm_sd60_s0 mf_sd60_s0 reg_sd0_s0_v2 fm_sd0_s0_v2 ;;
   extra) $PY $EXP/eval_extra.py --work $EXP/work --runs $EXP/runs --out $EXP/results/extra ;;
   toy)   nvidia-smi -L || true; $PY $EXP/toy.py --out $EXP/results/toy --models $2 ;;
+  toy2task) read -r m s < <(sed -n "${SLURM_ARRAY_TASK_ID}p" "$2")
+         O=$EXP/results/toy2/s$s
+         if [ -f $O/toy_results_$m.csv ]; then echo "$m seed $s: done already"; exit 0; fi
+         nvidia-smi -L; $PY $EXP/toy.py --out $O --models $m --seed $s --need-gpu ;;
   evaltask) $PY $EXP/table.py eval --run "$(sed -n "${SLURM_ARRAY_TASK_ID}p" "$2")" --work $EXP/work --runs $EXP/runs --out $EXP/results/table ;;
   aligntask) $PY $EXP/align.py run $(sed -n "${SLURM_ARRAY_TASK_ID}p" "$2") --work $EXP/work --runs $EXP/runs --out $EXP/results/align ;;
   tabletask) read -r run args < <(sed -n "${SLURM_ARRAY_TASK_ID}p" "$2")
