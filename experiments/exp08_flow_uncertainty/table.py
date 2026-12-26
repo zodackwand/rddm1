@@ -26,6 +26,15 @@ IRREGULAR = 1.2                              # max RR / min RR around the window
 N_BOOT = 2000
 
 
+def run_label(run):
+    """beat_sd0_s0_v2_small -> beat_v; fm_sd0_s0_v2 -> fm_v; fm_sd0_s0_v2_tr30 -> fm_v_tr30."""
+    model, _, rest = run.partition("_v2")
+    model = model.split("_")[0]
+    if not _:
+        return model
+    return f"{model}_v" + (rest.replace("_small", "") if model == "beat" else rest)
+
+
 def sizes(steps):
     """Numbers of samples to score for a generator with this many steps."""
     return sorted({1, N_MEDOID} | {b // steps for b in BUDGETS if b >= steps})
@@ -135,7 +144,7 @@ def evaluate(a):
     if a.limit:
         test = test.iloc[np.linspace(0, len(test) - 1, a.limit).astype(int)]
     model, sd, seed = a.run.split("_")[0], int(a.run.split("_sd")[1].split("_")[0]), int(a.run.split("_s")[2].split("_")[0])
-    net = UNet1D(*NETS["small" if model == "beat" else "big"]).to(dev)
+    net = UNet1D(*NETS["small" if model == "beat" or "_small" in a.run else "big"]).to(dev)
     net.load_state_dict(torch.load(Path(a.runs) / a.run / "ema.pt", map_location=dev))
     net.eval()
     truth, cond, refs, tpl, ratio = [], [], [], [], []
@@ -145,7 +154,7 @@ def evaluate(a):
         rr = np.diff(rec["r"][(rec["r"] >= w.t0 - 1) & (rec["r"] < w.t0 + WIN + 1)])
         truth.append(e); cond.append(p); refs.append(r); tpl.append(tpls[w.dataset]); ratio.append(rr.max() / rr.min())
     c = torch.from_numpy(np.array(cond, np.float32))[:, None].to(dev)
-    label = model + ("_v" if model == "beat" and "_v2" in a.run else "")
+    label = run_label(a.run)
     rows = []
 
     def add(steps, results):
@@ -261,6 +270,7 @@ def summary(a):
         p = per_person(d[sel], cols, ["sd", "label", "n"])
         for sd in sorted(d.sd.unique()):
             pairs = [((sd, g, N_MEDOID), (sd, b, N_MEDOID)) for g in ("fm_5", "mf_1", "mfi_1", "mfp_1") for b in ("beat", "beat_v")]
+            pairs += [((sd, "fm_v_5", N_MEDOID), (sd, b, N_MEDOID)) for b in ("fm_5", "beat_v")]
             pairs += [((sd, m, b), (sd, "fm_5", b // 5)) for m in ("mf_1", "mfi_1", "mfp_1") for b in BUDGETS]
             for x, y in pairs:
                 if x in p.index.droplevel("subject") and y in p.index.droplevel("subject"):

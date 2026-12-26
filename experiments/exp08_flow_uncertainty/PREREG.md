@@ -85,3 +85,11 @@ Poisson likelihood; the shape is the mean training beat. Two versions: `beat` wi
 - Role of the calibration (stated 2026-12-25, before the run): in our task a new person has only a PPG. `calib`, `calib1` and
   `oracle` use this person's ECG, so they are analysis (how much the delay is worth), never a method. A method may use only
   `none` or `pop`. Question 3 therefore compares a network with an ECG-informed template and sets a ceiling, not a rival.
+
+## Early-stopped flows, `tablev` (added 2026-12-26, before the run, after the `table` results)
+- Seen before the run: at SD 0 the flow after 30000 iterations has C 0.45 (3 seeds), the same flow at the validation checkpoint
+  (2000 iterations) C 1.50 with a smaller error of the mean beat time (26 against 30 ms), but F1 at 50 ms 0.68 against 0.75.
+- Question: is the overconfidence on new people a matter of training length? Scores of `table` for the stored checkpoints
+  fm_sd0_s0_v2, fm_sd60_s0_v2, fm_sd0_s0_v2_tr30 (one seed, no training). Yes if at SD 0 the energy score of 10 samples of
+  fm_v (5 steps) is below that of fm (95% CI of the paired difference per person below 0). fm_v against beat_v is reported.
+- These test people have been used many times: a development result, to be confirmed on fresh people.

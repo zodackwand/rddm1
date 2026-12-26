@@ -112,3 +112,9 @@ def test_beat_network_learns_time_and_spread():
     print(f"median error {1000 * np.median(err):.0f} ms, spread {1000 * np.median(sd):.0f} ms (ideal 40)")
     assert np.median(err) < 0.02
     assert 0.03 < np.median(sd) < 0.055
+
+
+def test_run_label():
+    f = table.run_label
+    assert [f(r) for r in ("fm_sd0_s0", "beat_sd0_s0", "beat_sd0_s0_v2_small", "fm_sd0_s0_v2", "fm_sd0_s0_v2_tr30", "fm_sd0_s0_v2_small")] \
+        == ["fm", "beat", "beat_v", "fm_v", "fm_v_tr30", "fm_v_small"]
