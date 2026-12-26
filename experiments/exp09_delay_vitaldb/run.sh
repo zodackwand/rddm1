@@ -6,8 +6,8 @@
 #SBATCH --output=experiments/exp09_delay_vitaldb/logs/%x_%j.log
 
 # Exp 09, from the repo root on Avon, in this order (README.md):
-#   run.sh get      login node, inside tmux: downloads about 2,040 cases (24 GB of traffic, 9 GB on disk), resumable
-#   run.sh prep     CPU job: delays per minute, PPG segments; then stages 0 and 1 (results at the end of the log)
+#   run.sh get      login node, inside tmux: downloads about 2,040 cases (22 GB, 9 GB after prep), resumable
+#   run.sh prep     CPU job: unpacks the files, delays per minute, PPG segments; then stages 0 and 1 (results at the end of the log)
 #   run.sh fit      GPU job: stage 2, only if stage 1 says so; the test people are not read
 #   run.sh test     GPU job: opens the test people once
 set -euo pipefail
@@ -33,7 +33,8 @@ fi
 cd "$SLURM_SUBMIT_DIR"
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
 case $MODE in
-  prep) $PY $X/prep.py --data $V/data --work $X/work --results $X/results
+  prep) $V/.venv/bin/python -I $X/get.py --out $V/data --unpack --workers 16
+        $PY $X/prep.py --data $V/data --work $X/work --results $X/results
         $PY $X/stage01.py --results $X/results ;;
   fit|test) OMP_NUM_THREADS=8 $PY $X/fit.py $MODE --work $X/work --results $X/results ;;
 esac

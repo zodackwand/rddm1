@@ -38,8 +38,8 @@ VitalDB: ECG II и PPG пальца с одного монитора и одно
 ## Запуск на Avon, из корня репозитория
 ```
 tmux new -s vdb
-bash experiments/exp09_delay_vitaldb/run.sh get     # login-нода, 1-2 часа, ~9 ГБ; можно запускать повторно
-bash experiments/exp09_delay_vitaldb/run.sh prep    # CPU, меньше часа; этапы 0 и 1 в конце лога
+bash experiments/exp09_delay_vitaldb/run.sh get     # login-нода, только копирует файлы, ~22 ГБ; можно запускать повторно
+bash experiments/exp09_delay_vitaldb/run.sh prep    # CPU; распаковка (останется ~9 ГБ), затем этапы 0 и 1 в конце лога
 bash experiments/exp09_delay_vitaldb/run.sh fit     # GPU, только если этап 1 разрешил
 bash experiments/exp09_delay_vitaldb/run.sh test    # один раз, после разбора fit
 ```

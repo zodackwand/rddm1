@@ -10,7 +10,7 @@ import torch
 
 X = Path(__file__).resolve().parents[1] / "exp09_delay_vitaldb"
 sys.path.insert(0, str(X))
-sys.modules.setdefault("vitaldb", types.SimpleNamespace())  # only needed to download
+sys.modules.setdefault("vitaldb", types.SimpleNamespace(dataset=types.SimpleNamespace(DATASET_VERSION="v")))  # only needed to download
 import fit  # noqa: E402
 import get  # noqa: E402
 import stage01  # noqa: E402
@@ -101,3 +101,25 @@ def test_hidden_test_delays():
     h = prep.hide_test(s)
     assert h.loc[1, ["delay_ms", "lag_at_prior_edge", "lag0_ms", "block_sd_ms"]].isna().all()
     assert h.loc[0].notna().all() and h.loc[1, "hr_bpm"] == 70 and s.delay_ms.notna().all()
+
+
+def test_raw_copy_complete_files_only(tmp_path, monkeypatch):
+    import io
+    raw = tmp_path / "raw"; raw.mkdir()
+
+    class R(io.BytesIO):
+        headers = {"Content-Length": "10"}
+    monkeypatch.setattr(get.time, "sleep", lambda s: None)
+    monkeypatch.setattr(get, "urlopen", lambda *a, **k: R(b"x" * 7))
+    assert "incomplete" in get.get_raw(5, tmp_path, raw)[1] and not (raw / "5.vital").exists()
+    monkeypatch.setattr(get, "urlopen", lambda *a, **k: R(b"x" * 10))
+    assert get.get_raw(5, tmp_path, raw)[1] == "ok" and get.get_raw(5, tmp_path, raw)[1] == "exists"
+
+
+def test_failed_unpack_keeps_the_file(tmp_path, monkeypatch):
+    raw = tmp_path / "raw"; raw.mkdir()
+    for c in (1, 2):
+        (raw / f"{c}.vital").write_text("x")
+    monkeypatch.setattr(get, "fetch", lambda c, *a, **k: (c, "ok" if c == 1 else "broken", 1.0))
+    get.unpack_one((1, tmp_path, 0)); get.unpack_one((2, tmp_path, 0))
+    assert [f.name for f in raw.iterdir()] == ["2.vital"]

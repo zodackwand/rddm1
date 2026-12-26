@@ -36,13 +36,14 @@ def select(out, n, seed, all_cases):
     return ci.head(n) if n else ci
 
 
-def fetch(caseid, out, max_min, retries=3):
+def fetch(caseid, out, max_min, retries=3, src=None):
+    """src: a .vital file already on disk; without it the file is streamed from the API."""
     path = out / f"{caseid:04d}.npz"
     if path.exists():
         return caseid, "exists", 0.0
     for k in range(retries):
         try:
-            vf = vitaldb.VitalFile(f"{API}/{vitaldb.dataset.DATASET_VERSION}/{caseid}.vital", TRACKS)
+            vf = vitaldb.VitalFile(str(src) if src else f"{API}/{vitaldb.dataset.DATASET_VERSION}/{caseid}.vital", TRACKS)
             arrs = {}
             for name in TRACKS:
                 tr = vf.trks.get(name)
