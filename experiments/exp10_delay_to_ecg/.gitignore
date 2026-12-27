@@ -1,0 +1,5 @@
+.smoke/
+work/
+logs/
+runs/
+__pycache__/

@@ -25,6 +25,7 @@ CTX = 1280  # 10 s at 128 Hz
 def load_module(path, name, stubs=()):
     """Import one model file directly (not its package); modules it imports only for plotting or progress bars are
     stubbed if missing in our venv."""
+    fake = []
     for s in stubs:
         try:
             __import__(s)
@@ -32,9 +33,12 @@ def load_module(path, name, stubs=()):
             m = types.ModuleType(s)
             m.__getattr__ = lambda attr: (lambda *a, **k: None)
             sys.modules[s] = m
+            fake.append(s)
     spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
+    for s in fake:  # torch looks through sys.modules later and fails on a stub
+        del sys.modules[s]
     return mod
 
 
